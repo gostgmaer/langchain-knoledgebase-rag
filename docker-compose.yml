@@ -31,16 +31,19 @@ services:
       redis:
         condition: service_healthy
 
-    # IAM_BASE_URL / UPLOAD_SERVICE_URL point at host.docker.internal (the
-    # easydev-core / easydev-utility stacks publish on the host). Docker Desktop
-    # resolves that name on its own; a plain Linux engine needs this mapping.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
     restart: unless-stopped
 
     networks:
       - ai-platform
+      # IAM (gateway/auth-service) and the Upload Service (file-upload-service)
+      # are real containers on this network, started separately by
+      # easydev-infra's core/utility stacks (`scripts/deploy-local.sh`, or at
+      # least `docker compose up` in those two stacks) — not by this compose
+      # file. IAM_BASE_URL/IAM_JWKS_BASE_URL/UPLOAD_SERVICE_URL (.env) use
+      # their container DNS names (http://gateway:3000, etc.) over this
+      # network instead of host.docker.internal, so this no longer depends on
+      # those services' host-published ports being up at all.
+      - core-network
 
   worker:
     build:
@@ -65,13 +68,13 @@ services:
       redis:
         condition: service_healthy
 
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
     restart: unless-stopped
 
     networks:
       - ai-platform
+      # Same reasoning as api's own `core-network` entry above — the worker
+      # calls IAM/Upload too (document ingestion, reindex jobs).
+      - core-network
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -186,3 +189,12 @@ volumes:
 networks:
   ai-platform:
     driver: bridge
+  # Owned by easydev-infra's core stack (stacks/core/docker-compose*.yml),
+  # not this repo — `external: true` means compose only joins it, never
+  # creates/removes it. Must already exist (gateway/auth-service/
+  # file-upload-service all run on it) before `docker compose up` here, or
+  # api/worker fail to start with "network core-network declared as
+  # external, but could not be found".
+  core-network:
+    external: true
+    name: core-network
