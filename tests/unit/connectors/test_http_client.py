@@ -6,8 +6,8 @@ import pytest
 from packages.connectors.http import (
     AuthenticationFailed,
     BlockedUrlError,
-    HostCircuitOpen,
     ConnectorHttpError,
+    HostCircuitOpen,
     assert_public_url,
 )
 from tests.unit.connectors.helpers import client

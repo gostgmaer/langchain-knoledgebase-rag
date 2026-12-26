@@ -10,6 +10,12 @@ Two kinds of tools an agent can call during a conversation:
   parameter, `?input=...`). Every other category is saved as metadata only, for now — useful for
   documenting a capability before it's wired up, but an agent can't actually invoke it.
 
+Use the switch next to a definition to take it out of chat for now, or the bin icon to delete it for
+good.
+
+Before any tool runs, the chat shows its name and the exact input it would get, and waits for
+**Allow** or **Don't allow**.
+
 A custom tool missing its URL shows a warning in the list instead of silently doing nothing.
 
 ![Tools list, built-in and custom](/docs/images/tools-list.png)

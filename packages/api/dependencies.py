@@ -20,6 +20,11 @@ from packages.tools.manager import ToolManager
 
 # NOTE: dependency-injector's wiring does not see markers inside
 # Annotated[...] metadata — keep Depends(Provide[...]) as a default value.
+#
+# NOTE: never put @inject on a dependency that yields. Its wrapper does not pass an exception raised
+# by the route into the generator, so the cleanup (rollback, closing the session) only ran whenever
+# the garbage collector got to it, holding a pooled connection for every 4xx/5xx until then. Take the
+# container from get_container instead.
 
 
 #
@@ -34,10 +39,10 @@ async def get_container(
     return container
 
 
-@inject
 async def get_db_session(
-    session: AsyncSession = Depends(Provide[ApplicationContainer.database.session]),
+    container: ApplicationContainer = Depends(get_container),
 ):
+    session = container.database.session()
     try:
         yield session
     finally:
@@ -95,10 +100,14 @@ async def request_scoped_session(
         await session.close()
 
 
-@inject
 async def get_scoped_container(
-    container: ApplicationContainer = Depends(Provide[ApplicationContainer]),
+    container: ApplicationContainer = Depends(get_container),
 ) -> AsyncIterator[ApplicationContainer]:
+    """
+    Use as `Depends(get_scoped_container, scope="function")`. FastAPI's default scope runs the code
+    after `yield` (the commit) once the response has been sent: the client could be told a change
+    succeeded before it was saved, or although saving it then failed.
+    """
     async with request_scoped_session(container):
         yield container
 

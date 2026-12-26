@@ -12,6 +12,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from packages.application.services.platform_settings_service import PlatformSettingsService
 from packages.memory.schemas import MemoryFact
+from packages.shared.messages import close_open_tool_calls
 
 _TOKENIZER = tiktoken.get_encoding("cl100k_base")
 
@@ -118,7 +119,7 @@ class PromptBuilder:
 
         variables: dict[str, Any] = {
             "system_prompt": "\n\n---\n\n".join(sections),
-            "conversation": messages,
+            "conversation": close_open_tool_calls(messages),
         }
 
         template = ChatPromptTemplate.from_messages(

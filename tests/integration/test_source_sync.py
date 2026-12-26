@@ -572,7 +572,6 @@ async def test_a_notification_refreshes_only_the_named_items(env, world):
     for name in ("a", "b", "c"):
         world.put(name, text=f"{name} v1", version="1")
     await env["sync"]()
-    (await env["source"]()).sync_state  # baseline cursor
     world.fetches.clear()
 
     world.put("b", text="b v2", version="2")

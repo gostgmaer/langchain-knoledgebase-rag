@@ -4,6 +4,7 @@ from .agent_prompt import AgentPrompt
 from .agent_tool import AgentTool
 from .ai_response import AIResponse
 from .api_key import ApiKey
+from .audit_event import AuditEvent
 from .base import BaseModel
 from .conversation import Conversation
 from .document import Document
@@ -31,7 +32,6 @@ from .platform_setting import PlatformSetting
 from .prompt import Prompt
 from .prompt_version import PromptVersion
 from .relationship import Relationship
-from .audit_event import AuditEvent
 from .retrieval_log import RetrievalLog, RetrievalResultLog
 from .retrieval_settings import RetrievalSettings
 from .tool import Tool

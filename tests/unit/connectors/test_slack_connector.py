@@ -3,7 +3,6 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from packages.connectors.http import AuthenticationFailed
 from packages.connectors.sources.slack import SlackConnector
 from tests.unit.connectors.helpers import client, collect, context
 

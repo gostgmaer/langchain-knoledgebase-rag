@@ -81,6 +81,17 @@ class GraphManager:
 
         return bool(snapshot.next)
 
+    async def has_pending_interrupt(
+        self,
+        thread_id: UUID,
+    ) -> bool:
+        """True if this thread is paused on the tool-approval gate, waiting for `resume()`."""
+
+        config = {"configurable": {"thread_id": str(thread_id)}}
+        snapshot = await self.graph.aget_state(config)
+
+        return any(task.interrupts for task in snapshot.tasks)
+
     async def recover(
         self,
         thread_id: UUID,

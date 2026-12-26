@@ -1,6 +1,6 @@
 "use client";
 
-import { Wrench } from "lucide-react";
+import { Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -24,8 +25,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { useCreateTool, useTools } from "@/hooks/use-api";
-import { TOOL_CATEGORIES, type ToolCategory } from "@/lib/api/types";
+import { useCreateTool, useDeleteTool, useTools, useUpdateTool } from "@/hooks/use-api";
+import { TOOL_CATEGORIES, type ToolCategory, type ToolDefinition } from "@/lib/api/types";
 
 // packages/tools/builtin/ — real, code-defined, always available to chat regardless of tenant.
 // Not DB rows, so there's no API to list them; kept in sync with that directory by hand.
@@ -39,6 +40,44 @@ const BUILTIN_TOOLS = [
   { name: "lookup_iam_user", description: "Look up an EasyDev platform user's profile." },
   { name: "lookup_iam_tenant", description: "Look up details about the current tenant/organization." },
 ];
+
+function ToolActions({ tool }: { tool: ToolDefinition }) {
+  const updateTool = useUpdateTool();
+  const deleteTool = useDeleteTool();
+
+  async function setActive(is_active: boolean) {
+    try {
+      await updateTool.mutateAsync({ id: tool.id, body: { is_active } });
+      toast.success(is_active ? `"${tool.name}" is on.` : `"${tool.name}" is off.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update the tool.");
+    }
+  }
+
+  async function remove() {
+    if (!confirm(`Delete the tool "${tool.name}"? To stop using it for now, switch it off instead.`)) return;
+    try {
+      await deleteTool.mutateAsync(tool.id);
+      toast.success("Tool definition deleted.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete the tool.");
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <Switch
+        checked={tool.is_active}
+        disabled={updateTool.isPending}
+        onCheckedChange={setActive}
+        aria-label={`${tool.name} active`}
+      />
+      <Button variant="ghost" size="icon" loading={deleteTool.isPending} onClick={remove} aria-label={`Delete ${tool.name}`}>
+        <Trash2 className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
 
 export function ToolsView() {
   const { data, isLoading } = useTools();
@@ -115,6 +154,7 @@ export function ToolsView() {
               <TableHead>Name</TableHead>
               <TableHead>URL</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -132,6 +172,9 @@ export function ToolsView() {
                 <TableCell>
                   <StatusBadge status={t.status} />
                 </TableCell>
+                <TableCell>
+                  <ToolActions tool={t} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -148,6 +191,7 @@ export function ToolsView() {
                 <TableHead>Category</TableHead>
                 <TableHead>Provider</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -163,6 +207,9 @@ export function ToolsView() {
                   <TableCell className="text-neutral-500">{t.provider}</TableCell>
                   <TableCell>
                     <StatusBadge status={t.status} />
+                  </TableCell>
+                  <TableCell>
+                    <ToolActions tool={t} />
                   </TableCell>
                 </TableRow>
               ))}

@@ -37,7 +37,7 @@ router = APIRouter(
 )
 async def get_tenant(
     tenant_id: UUID,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     access_token: str | None = Depends(get_bearer_token),
 ):
     iam_client = container.iam.client()

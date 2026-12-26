@@ -36,6 +36,29 @@ class CreateToolRequestSchema(BaseModel):
     retry_count: int = Field(default=3, ge=0)
 
 
+class UpdateToolRequestSchema(BaseModel):
+    """
+    Partial update. The name isn't editable: its slug is how the LLM calls the tool, including in
+    conversations that already did. `is_active: false` takes the tool out of chat.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+
+    description: str | None = Field(default=None, max_length=2000)
+
+    provider: str | None = Field(default=None, min_length=1, max_length=100)
+
+    configuration: dict[str, Any] | None = None
+
+    timeout_seconds: int | None = Field(default=None, gt=0)
+
+    retry_count: int | None = Field(default=None, ge=0)
+
+    is_active: bool | None = None
+
+
 class ToolResponseSchema(BaseModel):
     """A single tool definition's metadata."""
 

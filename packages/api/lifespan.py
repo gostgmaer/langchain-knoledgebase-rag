@@ -10,17 +10,17 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 import packages.domain.models  # noqa: F401 - Ensure models are loaded for Base.metadata
+from packages.api.middleware.rate_limit import close_rate_limit_redis
 from packages.conversation.bootstrap import ensure_default_model_profile
-from packages.infrastructure.database.upgrades import apply_schema_upgrades
 from packages.graph.visualizer import GraphVisualizer
 from packages.infrastructure.container import ApplicationContainer
 from packages.infrastructure.container.graph import create_postgres_checkpointer
 from packages.infrastructure.database.base import Base
+from packages.infrastructure.database.upgrades import apply_schema_upgrades
 from packages.infrastructure.repositories.model_profile import ModelProfileRepository
+from packages.memory.manager import close_memory_lock_redis
 from packages.shared.logging import configure_logger, get_logger
 from packages.shared.tracing import configure_opentelemetry
-from packages.api.middleware.rate_limit import close_rate_limit_redis
-from packages.memory.manager import close_memory_lock_redis
 from packages.tools.builtin.weather import close_weather_client
 
 

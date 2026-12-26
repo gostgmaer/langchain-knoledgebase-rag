@@ -18,7 +18,6 @@ from packages.application.services.retrieval_settings_service import (
     RetrievalSettingsService,
     platform_defaults,
 )
-from packages.shared.access import current_retrieval_strategy, retrieval_filters
 from packages.graph.state import GraphState
 from packages.knowledge.manager import KnowledgeManager
 from packages.knowledge.reranking.cross_encoder import (
@@ -28,6 +27,7 @@ from packages.knowledge.reranking.cross_encoder import (
 from packages.knowledge.schemas import Citation
 from packages.knowledge.schemas import SearchResult as FlatSearchResult
 from packages.knowledge.vectorstores.schema import SearchFilter, SearchOptions
+from packages.shared.access import current_retrieval_strategy, retrieval_filters
 
 # Candidate pool fetched per sub-query, before merge + rerank narrows
 # down to settings.rag.max_results.

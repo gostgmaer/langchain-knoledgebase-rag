@@ -1,6 +1,7 @@
 A Model Profile is a configured LLM (and/or embedding model) connection — provider, model name, and
 context window — that agents and retrieval run on. Model Profiles are shared platform-wide, not
-scoped to one workspace.
+scoped to one workspace, so only an **Admin** can add or change them. A Tenant Admin can see them and
+choose one for an [agent](/docs/agents).
 
 **New model profile** asks for a **Name**, **Provider**, **Model**, and **Context window** (in
 tokens). The list then shows each profile's provider/model, context window, which capabilities it

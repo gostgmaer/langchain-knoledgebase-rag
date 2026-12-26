@@ -7,8 +7,8 @@ from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
     DEFAULT_USER_ID,
     get_scoped_container,
-    require_admin,
     require_permission,
+    require_super_admin,
     require_uuid_header,
 )
 from packages.api.permissions import Permission
@@ -24,7 +24,8 @@ from packages.infrastructure.container import ApplicationContainer
 router = APIRouter(
     prefix="/platform-settings",
     tags=["Platform Settings"],
-    dependencies=[Depends(require_admin())],
+    # These apply to every tenant, so a tenant's own administrator must not change them.
+    dependencies=[Depends(require_super_admin())],
 )
 
 
@@ -63,7 +64,7 @@ async def _response(service: PlatformSettingsService) -> PlatformSettingsRespons
     ),
 )
 async def get_platform_settings(
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     service = container.platform_settings.service()
     return ApiResponse(message="Platform settings retrieved.", data=await _response(service))
@@ -84,7 +85,7 @@ async def get_platform_settings(
 async def update_platform_settings(
     payload: PlatformSettingsUpdateSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)

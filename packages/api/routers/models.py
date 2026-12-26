@@ -11,6 +11,7 @@ from packages.api.dependencies import (
     get_scoped_container,
     require_admin,
     require_permission,
+    require_super_admin,
     require_uuid_header,
 )
 from packages.api.permissions import Permission
@@ -29,6 +30,8 @@ from packages.infrastructure.container import ApplicationContainer
 router = APIRouter(
     prefix="/model-profiles",
     tags=["Model Profiles"],
+    # Any administrator may read these (agents are configured with them). Profiles are shared by all
+    # tenants, so changing them is for platform administrators only.
     dependencies=[Depends(require_admin())],
 )
 
@@ -37,7 +40,7 @@ router = APIRouter(
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=ApiResponse[ModelProfileResponseSchema],
-    dependencies=[Depends(require_permission(Permission.MODELS_WRITE))],
+    dependencies=[Depends(require_super_admin()), Depends(require_permission(Permission.MODELS_WRITE))],
     summary="Create a model profile",
     description=(
         "Creates a reusable LLM configuration that agents can reference. "
@@ -47,7 +50,7 @@ router = APIRouter(
 async def create_model_profile(
     payload: CreateModelProfileRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     model_profiles = container.repositories.model_profile()
 
@@ -116,7 +119,7 @@ async def create_model_profile(
 async def list_model_profiles(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     model_profiles = container.repositories.model_profile()
 
@@ -144,7 +147,7 @@ async def list_model_profiles(
 )
 async def get_model_profile(
     model_profile_id: UUID,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     model_profiles = container.repositories.model_profile()
     model_profile = await model_profiles.get(model_profile_id)
@@ -165,7 +168,7 @@ async def get_model_profile(
     "/{model_profile_id}",
     status_code=status.HTTP_200_OK,
     response_model=ApiResponse[ModelProfileResponseSchema],
-    dependencies=[Depends(require_permission(Permission.MODELS_WRITE))],
+    dependencies=[Depends(require_super_admin()), Depends(require_permission(Permission.MODELS_WRITE))],
     summary="Edit a model profile",
     description="Partial update — only the fields sent are changed.",
 )
@@ -173,7 +176,7 @@ async def update_model_profile(
     model_profile_id: UUID,
     payload: UpdateModelProfileRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     model_profiles = container.repositories.model_profile()
     model_profile = await model_profiles.get(model_profile_id)

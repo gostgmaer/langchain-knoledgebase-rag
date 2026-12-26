@@ -23,10 +23,13 @@ import {
 } from "@/components/ui/table";
 import { useCreateModelProfile, useModelProfiles, useUpdateModelProfile } from "@/hooks/use-api";
 import type { ModelProfile } from "@/lib/api/types";
+import { useSession } from "@/lib/session";
 
 const EMPTY_FORM = { name: "", provider: "GOOGLE", model: "", context_window: "32000" };
 
 export function ModelProfilesView() {
+  // Shared by every tenant, so the API only lets a platform admin change them.
+  const canEdit = useSession().session?.role === "admin";
   const { data, isLoading } = useModelProfiles();
   const createProfile = useCreateModelProfile();
   const updateProfile = useUpdateModelProfile();
@@ -98,8 +101,12 @@ export function ModelProfilesView() {
     <div>
       <PageHeader
         title="Model Profiles"
-        description="Shared, global LLM configurations — not scoped to any one tenant."
-        actions={<Button onClick={() => setOpen(true)}>New model profile</Button>}
+        description={
+          canEdit
+            ? "Shared, global LLM configurations — not scoped to any one tenant."
+            : "Shared, global LLM configurations, managed by the platform administrator."
+        }
+        actions={canEdit && <Button onClick={() => setOpen(true)}>New model profile</Button>}
       />
 
       {isLoading ? (
@@ -138,12 +145,16 @@ export function ModelProfilesView() {
                   <StatusBadge status={p.status} />
                 </TableCell>
                 <TableCell className="flex justify-end gap-2">
-                  <Button size="sm" variant="outline" onClick={() => startEdit(p)}>
-                    Edit
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => toggleDisabled(p)}>
-                    {p.status === "DISABLED" ? "Enable" : "Disable"}
-                  </Button>
+                  {canEdit && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => startEdit(p)}>
+                        Edit
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => toggleDisabled(p)}>
+                        {p.status === "DISABLED" ? "Enable" : "Disable"}
+                      </Button>
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

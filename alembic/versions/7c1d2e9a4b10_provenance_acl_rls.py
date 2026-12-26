@@ -10,9 +10,9 @@ converges on the same schema. New tables come from the baseline's create_all; th
 the columns, indexes and row-level-security policies on top.
 """
 
-from alembic import op
 from sqlalchemy import text
 
+from alembic import op
 from packages.domain import models  # noqa: F401 - registers every model on Base.metadata
 from packages.infrastructure.database.base import Base
 from packages.infrastructure.database.upgrades import UPGRADES, rls_statements

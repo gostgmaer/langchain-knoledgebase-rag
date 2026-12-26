@@ -10,10 +10,10 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
-    Integer,
     Enum,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
 )

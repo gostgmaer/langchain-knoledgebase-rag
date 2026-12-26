@@ -1,16 +1,16 @@
 # Middleware authentication
 from __future__ import annotations
 
-from dependency_injector.wiring import Provide, inject
 import httpx
+from dependency_injector.wiring import Provide, inject
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 
 from packages.auth.service import AuthService, NoTenantError
 from packages.config.loader import settings
-from packages.shared.access import set_can_read_restricted, set_user
 from packages.infrastructure.container import ApplicationContainer
+from packages.shared.access import set_can_read_restricted, set_user
 
 
 class AuthenticationMiddleware(BaseHTTPMiddleware):
@@ -75,7 +75,9 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         try:
             current_user = await auth_service.resolve(access_token, fail_open=not required)
         except httpx.HTTPError:
-            return self._deny(503, "Could not reach the IAM service.")
+            if not self._is_public(request):
+                return self._deny(503, "Could not reach the IAM service.")
+            current_user = None
         except NoTenantError:
             if self._is_public(request):
                 return await call_next(request)

@@ -7,14 +7,15 @@ import { toast } from "sonner";
 
 import { HistoryRail } from "@/components/chat/history-rail";
 import { MessageBubble } from "@/components/chat/message-bubble";
+import { ToolApproval } from "@/components/chat/tool-approval";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useConversationHistory } from "@/hooks/use-conversation-history";
 import { useConversationMessages } from "@/hooks/use-api";
 import { ApiError, streamChat } from "@/lib/api/client";
-import { conversations } from "@/lib/api/resources";
-import type { ChatFilters, Message } from "@/lib/api/types";
+import { chat, conversations } from "@/lib/api/resources";
+import type { ChatFilters, Message, PendingToolCall } from "@/lib/api/types";
 import { useSession } from "@/lib/session";
 
 function chatFilters(type: string, category: string, tags: string, sources: string): { filters?: ChatFilters } {
@@ -41,6 +42,9 @@ export default function ChatPage() {
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [pendingAssistant, setPendingAssistant] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [approval, setApproval] = useState<{ conversationId: string; calls: PendingToolCall[] } | null>(null);
+  // Kept with its conversation, so looking at another one meanwhile neither shows nor loses it.
+  const pendingCalls = approval?.conversationId === conversationId ? approval.calls : null;
   const [filterType, setFilterType] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
   const [filterTags, setFilterTags] = useState("");
@@ -52,11 +56,11 @@ export default function ChatPage() {
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, pendingUser, pendingAssistant]);
+  }, [messages, pendingUser, pendingAssistant, pendingCalls]);
 
   async function handleSend() {
     const text = draft.trim();
-    if (!text || !session || sending) return;
+    if (!text || !session || sending || pendingCalls) return;
 
     setDraft("");
     setSending(true);
@@ -81,6 +85,9 @@ export default function ChatPage() {
           if (event.type === "token" && typeof event.content === "string") {
             setPendingAssistant((prev) => (prev ?? "") + event.content);
           }
+          if (event.type === "interrupt" && Array.isArray(event.tool_calls)) {
+            setApproval({ conversationId, calls: event.tool_calls as PendingToolCall[] });
+          }
           if (event.type === "error") {
             toast.error(typeof event.message === "string" ? event.message : "The answer could not be completed.");
           }
@@ -92,25 +99,50 @@ export default function ChatPage() {
       toast.error(err instanceof ApiError ? err.message : "Chat request failed — is the backend running?");
     } finally {
       setSending(false);
-      // Explicit fetch + setQueryData rather than invalidateQueries/
-      // refetchQueries: both only refetch queries React Query
-      // considers "active" at the exact moment they're called, which
-      // this one intermittently wasn't, leaving the just-sent
-      // exchange invisible until the next full remount. A direct
-      // fetch has no such condition to race.
-      if (session) {
-        try {
-          const fresh = await conversations.messages(
-            { tenantId: session.tenantId, userId: session.userId },
-            conversationId,
-          );
-          queryClient.setQueryData(["conversation-messages", session.tenantId, conversationId], fresh);
-        } catch {
-          // Best-effort refresh — the next natural fetch will catch up.
-        }
-      }
+      await refreshMessages();
       setPendingUser(null);
       setPendingAssistant(null);
+    }
+  }
+
+  async function refreshMessages() {
+    // Explicit fetch + setQueryData rather than invalidateQueries/
+    // refetchQueries: both only refetch queries React Query
+    // considers "active" at the exact moment they're called, which
+    // this one intermittently wasn't, leaving the just-sent
+    // exchange invisible until the next full remount. A direct
+    // fetch has no such condition to race.
+    if (!session) return;
+    try {
+      const fresh = await conversations.messages(
+        { tenantId: session.tenantId, userId: session.userId },
+        conversationId,
+      );
+      queryClient.setQueryData(["conversation-messages", session.tenantId, conversationId], fresh);
+    } catch {
+      // Best-effort refresh — the next natural fetch will catch up.
+    }
+  }
+
+  async function handleDecision(approved: boolean) {
+    if (!session || sending) return;
+    setSending(true);
+    try {
+      const result = await chat.resume(
+        { tenantId: session.tenantId, userId: session.userId },
+        conversationId,
+        approved,
+      );
+      // The assistant may ask for another tool before it can answer.
+      const next = result.pending_approval?.tool_calls;
+      setApproval(next?.length ? { conversationId, calls: next } : null);
+    } catch (err) {
+      // 409: already answered (another tab, or the first click went through after all).
+      if (err instanceof ApiError && err.status === 409) setApproval(null);
+      toast.error(err instanceof ApiError ? err.message : "Could not send your decision. Please try again.");
+    } finally {
+      await refreshMessages();
+      setSending(false);
     }
   }
 
@@ -145,7 +177,7 @@ export default function ChatPage() {
         </div>
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-900/30">
-          {messages.length === 0 && pendingUser === null && pendingAssistant === null && (
+          {messages.length === 0 && !pendingCalls && pendingUser === null && pendingAssistant === null && (
             <p className="m-auto text-sm text-neutral-400">Say something to get started.</p>
           )}
           {messages.map((message) => (
@@ -173,6 +205,9 @@ export default function ChatPage() {
               }}
               pending
             />
+          )}
+          {pendingCalls && pendingUser === null && (
+            <ToolApproval calls={pendingCalls} busy={sending} onDecide={handleDecision} />
           )}
           <div ref={scrollRef} />
         </div>
@@ -209,7 +244,7 @@ export default function ChatPage() {
             placeholder="Ask anything… (Enter to send, Shift+Enter for a new line)"
             className="min-h-12"
           />
-          <Button type="submit" loading={sending} disabled={!draft.trim()}>
+          <Button type="submit" loading={sending} disabled={!draft.trim() || !!pendingCalls}>
             <Send className="h-4 w-4" />
             Send
           </Button>

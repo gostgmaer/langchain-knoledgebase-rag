@@ -73,7 +73,7 @@ def _forbid_unless_may_manage(flag_tenant_id: UUID | None, user: CurrentUser | N
 )
 async def create_feature_flag(
     payload: CreateFeatureFlagRequestSchema,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     _forbid_unless_may_manage(payload.tenant_id, current_user)
@@ -123,7 +123,7 @@ async def create_feature_flag(
 async def list_feature_flags(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     flags = container.repositories.feature_flag()
@@ -158,7 +158,7 @@ async def list_feature_flags(
 )
 async def get_feature_flag(
     flag_id: UUID,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     flags = container.repositories.feature_flag()
     flag = await flags.get(flag_id)
@@ -186,7 +186,7 @@ async def get_feature_flag(
 async def toggle_feature_flag(
     flag_id: UUID,
     payload: ToggleFeatureFlagRequestSchema,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     flags = container.repositories.feature_flag()
@@ -234,7 +234,7 @@ async def toggle_feature_flag(
 )
 async def delete_feature_flag(
     flag_id: UUID,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     flags = container.repositories.feature_flag()

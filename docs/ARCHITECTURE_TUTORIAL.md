@@ -154,9 +154,11 @@ Every request first passes through four middlewares, registered in `packages/api
 1. **`RequestIdMiddleware`** (`packages/api/middleware/request_id.py`) — stamps a request ID for log correlation.
 2. **`LoggingMiddleware`** (`packages/api/middleware/logging.py`) — logs method/path/status/duration as one structured JSON line per request.
 3. **`TenantMiddleware`** (`packages/api/middleware/tenant.py`) — reads `X-Tenant-ID`/`X-Organization-ID` headers, falling back to `DEFAULT_TENANT_ID` (`"00000000-0000-0000-0000-000000000001"`) if absent, and stashes both onto `request.state`.
-4. **`AuthenticationMiddleware`** (`packages/api/middleware/authentication.py`) — runs *last* (innermost), so it can override `TenantMiddleware`'s fallback with a real IAM-verified identity when one is available. See [§9](#9-tutorial-authentication--multi-tenancy) for its full logic.
+4. **`AuthenticationMiddleware`** (`packages/api/middleware/authentication.py`) — runs after `TenantMiddleware`, so it can override `TenantMiddleware`'s fallback with a real IAM-verified identity when one is available. See [§9](#9-tutorial-authentication--multi-tenancy) for its full logic.
 
-Two more middleware files exist (`rate_limit.py`, `metrics.py`) but are **not registered** — dead code, not part of any live request.
+5. **`RateLimitMiddleware`** (`packages/api/middleware/rate_limit.py`) — runs *last* (innermost), because its bucket is the tenant `AuthenticationMiddleware` verified.
+
+`MetricsMiddleware`, `SecurityHeadersMiddleware` and `DynamicCORSMiddleware` wrap all of these.
 
 ### 4.2 Router — `packages/api/routers/chat.py`
 

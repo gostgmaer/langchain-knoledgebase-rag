@@ -108,6 +108,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
         return None
 
+    @staticmethod
+    def _bucket_key(request: Request) -> str:
+        """
+        The verified tenant when there is one. Otherwise the client address: X-Tenant-ID is only
+        believed in development mode (AUTH_REQUIRED off), where the rest of the app believes it too.
+        """
+        user = getattr(request.state, "current_user", None)
+        if user is not None:
+            return str(user.tenant_id)
+        if not settings.api.auth_required and (header := request.headers.get("X-Tenant-ID")):
+            return header
+        return request.client.host if request.client else "unknown"
+
     @inject
     async def dispatch(
         self,
@@ -123,9 +136,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if max_requests <= 0 and max_expensive_requests <= 0:
             return await call_next(request)
 
-        key = request.headers.get("X-Tenant-ID") or (
-            request.client.host if request.client else "unknown"
-        )
+        key = self._bucket_key(request)
 
         rejection = await self._check("general", key, max_requests)
         if rejection is not None:

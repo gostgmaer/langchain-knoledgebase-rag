@@ -26,6 +26,9 @@ HTTP_REQUEST_DURATION_SECONDS = Histogram(
 )
 
 
+UNMATCHED_ROUTE = "unmatched"
+
+
 class MetricsStore:
     """
     Process-local request metrics, backing the human-readable
@@ -70,14 +73,22 @@ metrics_store = MetricsStore()
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         start = time.monotonic()
-        response = await call_next(request)
-        duration = time.monotonic() - start
-
-        route = request.scope.get("route")
-        path_template = route.path if route is not None else request.url.path
-
-        metrics_store.record(path_template, response.status_code, duration)
-        HTTP_REQUESTS_TOTAL.labels(route=path_template, status=str(response.status_code)).inc()
-        HTTP_REQUEST_DURATION_SECONDS.labels(route=path_template).observe(duration)
-
+        try:
+            response = await call_next(request)
+        except Exception:
+            # The handler that turns this into a 500 sits outside every middleware, so without this
+            # the failures that matter most were never counted.
+            self._record(request, 500, time.monotonic() - start)
+            raise
+        self._record(request, response.status_code, time.monotonic() - start)
         return response
+
+    @staticmethod
+    def _record(request: Request, status_code: int, duration: float) -> None:
+        # One shared label when no route matched: the raw path is whatever the client typed, and
+        # every distinct label value is kept in memory forever.
+        path_template = getattr(request.scope.get("route"), "path", None) or UNMATCHED_ROUTE
+
+        metrics_store.record(path_template, status_code, duration)
+        HTTP_REQUESTS_TOTAL.labels(route=path_template, status=str(status_code)).inc()
+        HTTP_REQUEST_DURATION_SECONDS.labels(route=path_template).observe(duration)

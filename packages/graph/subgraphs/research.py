@@ -32,7 +32,6 @@ from packages.application.services.retrieval_settings_service import (
     RetrievalSettingsService,
     platform_defaults,
 )
-from packages.config.loader import settings
 from packages.infrastructure.ai.manager import LLMManager
 from packages.knowledge.manager import KnowledgeManager
 from packages.knowledge.reranking.cross_encoder import (

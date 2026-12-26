@@ -75,6 +75,7 @@ import type {
   CreateApiKeyResponse,
   ToolDefinition,
   ToolListResponse,
+  UpdateToolRequest,
   UploadJob,
   UploadJobListResponse,
   UsageResponse,
@@ -124,6 +125,9 @@ export const chat = {
     identity: Identity,
     payload: { message: string; conversation_id?: string },
   ) => apiFetch<ChatResponseData>("/chat", identity, { method: "POST", body: payload }),
+  /** Answers a pending tool-approval request; resolves with the finished answer, or another request. */
+  resume: (identity: Identity, conversationId: string, approved: boolean) =>
+    apiFetch<ChatResponseData>(`/chat/${conversationId}/resume`, identity, { method: "POST", body: { approved } }),
 };
 
 export const conversations = {
@@ -269,6 +273,10 @@ export const tools = {
     apiFetch<ToolDefinition>(`/tool-definitions/${id}`, identity),
   create: (identity: Identity, body: CreateToolRequest) =>
     apiFetch<ToolDefinition>("/tool-definitions", identity, { method: "POST", body }),
+  update: (identity: Identity, id: string, body: UpdateToolRequest) =>
+    apiFetch<ToolDefinition>(`/tool-definitions/${id}`, identity, { method: "PATCH", body }),
+  remove: (identity: Identity, id: string) =>
+    apiFetch<null>(`/tool-definitions/${id}`, identity, { method: "DELETE" }),
 };
 
 // ---------------------------------------------------------------

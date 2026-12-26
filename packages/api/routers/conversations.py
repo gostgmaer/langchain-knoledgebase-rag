@@ -8,18 +8,18 @@ from sqlalchemy import func, select
 
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
-    conversation_visible_to,
     DEFAULT_USER_ID,
+    conversation_visible_to,
     get_scoped_container,
     require_uuid_header,
 )
 from packages.api.responses import ApiResponse
 from packages.api.schemas.conversation import (
-    MessageSourceSchema,
     ConversationCreateSchema,
     ConversationHistoryResponseSchema,
     ConversationResponseSchema,
     MessageResponseSchema,
+    MessageSourceSchema,
 )
 from packages.conversation.bootstrap import (
     ensure_default_agent,
@@ -52,7 +52,7 @@ router = APIRouter(
 async def create_conversation(
     payload: ConversationCreateSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -91,7 +91,7 @@ async def create_conversation(
 async def get_conversation(
     conversation_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -176,7 +176,7 @@ async def get_conversation_history(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)

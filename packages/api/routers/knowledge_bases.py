@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
     get_scoped_container,
-    require_uuid_header,
     require_admin,
     require_permission,
+    require_uuid_header,
 )
 from packages.api.permissions import Permission
 from packages.api.responses import ApiResponse
@@ -59,7 +59,7 @@ async def _to_response(container: ApplicationContainer, kb: KnowledgeBase) -> Kn
 async def create_knowledge_base(
     payload: CreateKnowledgeBaseRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -106,7 +106,7 @@ async def list_knowledge_bases(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -137,7 +137,7 @@ async def list_knowledge_bases(
 async def get_knowledge_base(
     knowledge_base_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -170,7 +170,7 @@ async def get_knowledge_base(
 async def delete_knowledge_base(
     knowledge_base_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 

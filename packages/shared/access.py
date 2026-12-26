@@ -23,7 +23,7 @@ def set_can_read_restricted(value: bool) -> Token:
 
 _user_id: ContextVar[str | None] = ContextVar("current_user_id", default=None)
 _user_roles: ContextVar[tuple[str, ...]] = ContextVar("current_user_roles", default=())
-_retrieval_filters: ContextVar[dict] = ContextVar("retrieval_filters", default={})
+_retrieval_filters: ContextVar[dict | None] = ContextVar("retrieval_filters", default=None)
 
 FILTER_KEYS = ("document_types", "categories", "tags", "language", "source_types", "source_ids")
 
@@ -48,7 +48,7 @@ def set_retrieval_filters(filters: dict | None) -> None:
 
 
 def retrieval_filters() -> dict:
-    return dict(_retrieval_filters.get())
+    return dict(_retrieval_filters.get() or {})
 
 
 # `retrieval_strategy` (docs/BUGS.md item 38 follow-up) moved from a static `.env` field

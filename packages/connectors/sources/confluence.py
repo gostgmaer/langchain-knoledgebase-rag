@@ -14,7 +14,7 @@ import base64
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote, urljoin
+from urllib.parse import urljoin
 
 from packages.connectors.base import BaseKnowledgeConnector, ConfigField, ValidationResult
 from packages.connectors.html_extract import html_to_markdown
@@ -144,9 +144,9 @@ class ConfluenceConnector(BaseKnowledgeConnector):
         if c.get("parent_page_ids"):
             clauses.append("ancestor in (" + ",".join(_cql_quote(p) for p in c["parent_page_ids"]) + ")")
         if c.get("labels"):
-            clauses.append("label in (" + ",".join(_cql_quote(l) for l in c["labels"]) + ")")
+            clauses.append("label in (" + ",".join(_cql_quote(label) for label in c["labels"]) + ")")
         if c.get("exclude_labels"):
-            clauses.append("label not in (" + ",".join(_cql_quote(l) for l in c["exclude_labels"]) + ")")
+            clauses.append("label not in (" + ",".join(_cql_quote(label) for label in c["exclude_labels"]) + ")")
         if not c.get("include_archived"):
             clauses.append("status = current")
         return " and ".join(clauses)
@@ -162,7 +162,7 @@ class ConfluenceConnector(BaseKnowledgeConnector):
         version = item.get("version") or {}
         by = version.get("by") or (item.get("history") or {}).get("createdBy") or {}
         ancestors = item.get("ancestors") or []
-        labels = [l.get("name") for l in ((item.get("metadata") or {}).get("labels") or {}).get("results", [])]
+        labels = [label.get("name") for label in ((item.get("metadata") or {}).get("labels") or {}).get("results", [])]
         return ExternalDocument(
             external_id=str(item["id"]),
             title=item.get("title") or str(item["id"]),

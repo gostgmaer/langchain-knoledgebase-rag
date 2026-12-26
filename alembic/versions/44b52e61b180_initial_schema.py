@@ -10,9 +10,9 @@ startup). It now creates every table that does not exist yet - a no-op on a data
 has them - so the history runs from empty to current on both a new and an existing database.
 """
 
-from alembic import op
 from sqlalchemy import text
 
+from alembic import op
 from packages.domain import models  # noqa: F401 - registers every model on Base.metadata
 from packages.infrastructure.database.base import Base
 

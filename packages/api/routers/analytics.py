@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
     get_scoped_container,
-    require_uuid_header,
     require_admin,
     require_permission,
+    require_uuid_header,
 )
 from packages.api.permissions import Permission
 from packages.api.responses import ApiResponse
@@ -43,7 +43,7 @@ async def get_analytics_summary(
     request: Request,
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=10, ge=1, le=50),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 

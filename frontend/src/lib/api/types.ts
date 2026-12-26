@@ -89,6 +89,14 @@ export interface ChatResponseData {
   model: string;
   usage: Record<string, number>;
   citations: Citation[];
+  /** Set instead of an answer when the assistant wants to run a tool and needs a yes or no first. */
+  pending_approval?: { tool_calls: PendingToolCall[] } | null;
+}
+
+export interface PendingToolCall {
+  id: string | null;
+  name: string;
+  args: Record<string, unknown>;
 }
 
 // ---------------------------------------------------------------
@@ -527,6 +535,15 @@ export interface CreateToolRequest {
   configuration?: Record<string, unknown>;
   timeout_seconds?: number;
   retry_count?: number;
+}
+
+export interface UpdateToolRequest {
+  description?: string | null;
+  provider?: string;
+  configuration?: Record<string, unknown>;
+  timeout_seconds?: number;
+  retry_count?: number;
+  is_active?: boolean;
 }
 
 // ---------------------------------------------------------------

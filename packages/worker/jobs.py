@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from arq import Retry
 from dependency_injector import providers
 
 from packages.api.dependencies import request_scoped_session
 from packages.application.services.ingestion_audit import audit_ingestion
+from packages.application.services.reindex import run_reindex
 from packages.config.loader import settings
 from packages.domain.enums.conversation_status import ConversationStatus
 from packages.infrastructure.container import ApplicationContainer
@@ -28,6 +31,14 @@ logger = get_logger(__name__)
 # the primary cleanup mechanism. An hour is generous: real ingestion
 # runs finish in seconds.
 _MAX_AGE_SECONDS = 3600
+
+# Stages that only depend on the file itself: running them again on the same bytes fails again.
+_PERMANENT_STAGES = frozenset({"extracting", "cleaning", "chunking"})
+
+
+def _utcnow_naive() -> datetime:
+    """Conversation timestamps are TIMESTAMP WITHOUT TIME ZONE holding UTC; asyncpg rejects aware ones."""
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 async def cleanup_orphaned_scratch_files(ctx: dict[str, Any]) -> dict[str, int]:
@@ -87,11 +98,21 @@ async def ingest_document_job(
     as this job progresses — looked up by our own primary key, not
     arq's job id, so the fallback in-process path can update the exact
     same kind of row without ever touching arq.
+
+    The API's scratch file is only visible here when both share a
+    filesystem (docker-compose.yml's bind mount). In production they are
+    separate containers with no common volume, so a missing file is
+    fetched from the Upload Service, which holds the durable copy.
+
+    arq does not retry an ordinary exception, only `Retry`: a failure
+    that may be temporary (Upload Service, embedding provider, database)
+    is retried up to `max_retries`, and only the last one is reported.
     """
 
     container: ApplicationContainer = ctx["container"]
     path = Path(scratch_path)
     job_uuid = UUID(upload_job_id)
+    keep_scratch = False
 
     try:
         async with request_scoped_session(container):
@@ -99,6 +120,14 @@ async def ingest_document_job(
             upload_job = await upload_jobs.get(job_uuid)
             if upload_job is not None:
                 await upload_jobs.mark_running(upload_job)
+
+        if not path.exists():
+            path = await _download_scratch(container, ingestion_request, job_uuid)
+            ingestion_request = replace(ingestion_request, file=path)
+
+        async with request_scoped_session(container):
+            upload_jobs = container.repositories.upload_job()
+            upload_job = await upload_jobs.get(job_uuid)
 
             pipeline = container.rag.ingestion_pipeline()
             response = await pipeline.ingest(ingestion_request)
@@ -121,7 +150,25 @@ async def ingest_document_job(
                 "chunk_count": response.chunk_count,
             }
 
+    except asyncio.CancelledError:
+        # Worker shutting down: arq runs this job again on the next worker.
+        keep_scratch = True
+        raise
+
     except Exception as exc:
+        attempt = ctx.get("job_try", 1)
+        stage = getattr(exc, "ingestion_stage", None)
+        if stage not in _PERMANENT_STAGES and attempt < settings.queue.max_retries:
+            logger.warning(
+                "Queued ingestion failed, will retry",
+                document_name=ingestion_request.document_name,
+                attempt=attempt,
+                stage=stage,
+                error=str(exc),
+            )
+            keep_scratch = True
+            raise Retry(defer=settings.queue.retry_delay * attempt) from exc
+
         logger.exception(
             "Queued ingestion failed",
             document_name=ingestion_request.document_name,
@@ -134,25 +181,40 @@ async def ingest_document_job(
                 upload_jobs = container.repositories.upload_job()
                 upload_job = await upload_jobs.get(job_uuid)
                 if upload_job is not None:
-                    await upload_jobs.mark_failed(
-                    upload_job,
-                    f"[{getattr(exc, 'ingestion_stage', 'unknown')}] {exc}",
-                )
+                    await upload_jobs.mark_failed(upload_job, f"[{stage or 'unknown'}] {exc}")
         except Exception:
             logger.exception("Could not record upload job failure")
 
         raise
 
     finally:
-        path.unlink(missing_ok=True)
+        if not keep_scratch:
+            path.unlink(missing_ok=True)
+
+
+async def _download_scratch(
+    container: ApplicationContainer,
+    ingestion_request: IngestionRequest,
+    upload_job_id: UUID,
+) -> Path:
+    """Writes this worker's own scratch copy of an uploaded file, from the Upload Service."""
+    if ingestion_request.file_id is None:
+        raise FileNotFoundError(f"No local copy and no stored file for {ingestion_request.document_name}")
+
+    content = await container.upload.client().files.download(
+        ingestion_request.file_id,
+        tenant_id=str(ingestion_request.tenant_id),
+        user_id=str(ingestion_request.uploaded_by) if ingestion_request.uploaded_by else None,
+    )
+    temp_dir = settings.storage.temp_directory
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    path = temp_dir / f"{upload_job_id}{ingestion_request.file.suffix}"
+    path.write_bytes(content)
+    return path
 
 
 async def reindex_document_job(ctx: dict[str, Any], document_id: str, actor_id: str | None = None) -> bool:
     """Re-embeds one document on request (see POST /documents/{id}/reindex)."""
-    from uuid import UUID
-
-    from packages.application.services.reindex import run_reindex
-
     container: ApplicationContainer = ctx["container"]
     return await run_reindex(container, UUID(document_id), UUID(actor_id) if actor_id else None)
 
@@ -160,8 +222,6 @@ async def reindex_document_job(ctx: dict[str, Any], document_id: str, actor_id: 
 async def source_sync_job(ctx: dict[str, Any], source_id: str, run_id: str) -> str:
     """Runs one queued knowledge-source sync. The engine records its own failures; this only
     raises on infrastructure errors."""
-    from uuid import UUID
-
     from packages.connectors.sync import SyncEngine
 
     container: ApplicationContainer = ctx["container"]
@@ -202,9 +262,10 @@ async def reindex_stale_documents_job(ctx: dict[str, Any]) -> dict[str, int]:
     admin-configurable, not an env var) — Scheduled Re-indexing
     (docs/mvpRAG.md v1.1), picking up embedding model changes or
     quality improvements without waiting for a manual re-upload. Each
-    document is caught and logged independently so one bad document
-    (e.g. the Upload Service genuinely doesn't have its file anymore)
-    doesn't abort the whole sweep.
+    document runs in its own transaction (`run_reindex`, which also
+    audits the outcome), so one bad document (e.g. the Upload Service
+    genuinely doesn't have its file anymore) is rolled back to its
+    previous chunks and doesn't abort the whole sweep.
     """
 
     container: ApplicationContainer = ctx["container"]
@@ -215,30 +276,13 @@ async def reindex_stale_documents_job(ctx: dict[str, Any]) -> dict[str, int]:
     failed = 0
 
     async with request_scoped_session(container):
-        documents = container.repositories.document()
-        pipeline = container.rag.ingestion_pipeline()
+        stale_ids = [d.id for d in await container.repositories.document().list_stale(cutoff)]
 
-        stale = await documents.list_stale(cutoff)
-
-        for document in stale:
-            try:
-                await pipeline.reindex_document(document.id)
-                await container.audit().record(
-                    tenant_id=document.tenant_id,
-                    action="document.reindexed",
-                    resource_type="document",
-                    resource_id=document.id,
-                    detail={"file_name": document.file_name, "trigger": "scheduled"},
-                )
-                reindexed += 1
-                logger.info("Reindexed stale document", document_id=str(document.id))
-            except Exception as exc:
-                failed += 1
-                logger.exception(
-                    "Failed to reindex document",
-                    document_id=str(document.id),
-                    error=str(exc),
-                )
+    for document_id in stale_ids:
+        if await run_reindex(container, document_id, None, trigger="scheduled"):
+            reindexed += 1
+        else:
+            failed += 1
 
     logger.info("Scheduled reindex sweep finished", reindexed=reindexed, failed=failed)
 
@@ -330,7 +374,7 @@ async def expire_stale_conversations_job(ctx: dict[str, Any]) -> dict[str, int]:
     # app's established naive-UTC convention — see
     # ConversationService.touch()) — a timezone-aware cutoff here
     # raises asyncpg.exceptions.DataError, confirmed live.
-    cutoff = datetime.utcnow() - timedelta(days=session_expiry_days)
+    cutoff = _utcnow_naive() - timedelta(days=session_expiry_days)
 
     expired = 0
     checkpointer = None
@@ -422,7 +466,7 @@ async def recover_stuck_conversations_job(ctx: dict[str, Any]) -> dict[str, int]
     """
 
     container: ApplicationContainer = ctx["container"]
-    cutoff = datetime.utcnow() - timedelta(minutes=5)
+    cutoff = _utcnow_naive() - timedelta(minutes=5)
 
     recovered = 0
     already_complete = 0
@@ -433,33 +477,32 @@ async def recover_stuck_conversations_job(ctx: dict[str, Any]) -> dict[str, int]
         checkpointer = await create_postgres_checkpointer()
         container.graph.checkpointer.override(providers.Object(checkpointer))
 
+        # Ids only, then one session per conversation: a failed recovery rolls its session back,
+        # which would expire every other row loaded in it and abort the rest of the sweep.
         async with request_scoped_session(container):
-            conversations = container.repositories.conversation()
-            stuck = await conversations.list_stuck_processing(cutoff)
+            stuck = await container.repositories.conversation().list_stuck_processing(cutoff)
+            stuck_ids = [conversation.id for conversation in stuck]
 
-            for conversation in stuck:
-                try:
-                    chat_service = container.chat_service.chat_service()
-                    response = await chat_service.recover(conversation.id)
-                    if response is None:
-                        already_complete += 1
-                        logger.info(
-                            "Stuck conversation was already complete, marker cleared",
-                            conversation_id=str(conversation.id),
-                        )
-                    else:
-                        recovered += 1
-                        logger.info(
-                            "Recovered a stuck conversation",
-                            conversation_id=str(conversation.id),
-                        )
-                except Exception as exc:
-                    failed += 1
-                    logger.exception(
-                        "Failed to recover a stuck conversation",
-                        conversation_id=str(conversation.id),
-                        error=str(exc),
+        for conversation_id in stuck_ids:
+            try:
+                async with request_scoped_session(container):
+                    response = await container.chat_service.chat_service().recover(conversation_id)
+                if response is None:
+                    already_complete += 1
+                    logger.info(
+                        "Stuck conversation was already complete, marker cleared",
+                        conversation_id=str(conversation_id),
                     )
+                else:
+                    recovered += 1
+                    logger.info("Recovered a stuck conversation", conversation_id=str(conversation_id))
+            except Exception as exc:
+                failed += 1
+                logger.exception(
+                    "Failed to recover a stuck conversation",
+                    conversation_id=str(conversation_id),
+                    error=str(exc),
+                )
 
     finally:
         container.graph.checkpointer.reset_override()

@@ -15,7 +15,7 @@ from packages.connectors.sources.web import WebConnector
 from packages.connectors.sources.wikipedia import WikipediaConnector
 from tests.unit.connectors.helpers import client, collect, context
 from tests.unit.connectors.test_graph_connectors import APP, file_item, message, token_response
-from tests.unit.connectors.test_wikipedia_confluence import page_item, wiki_handler
+from tests.unit.connectors.test_wikipedia_confluence import page_item
 
 
 # ------------------------------------------------------------------ webhook payloads

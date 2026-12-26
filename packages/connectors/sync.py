@@ -36,7 +36,6 @@ from packages.api.dependencies import request_scoped_session
 from packages.config.loader import settings
 from packages.connectors.access import (
     apply_access,
-    default_access,
     derive_access,
     permissions_hash,
     replace_rules,

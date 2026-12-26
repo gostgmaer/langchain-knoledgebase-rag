@@ -18,7 +18,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
@@ -33,8 +33,8 @@ from packages.api.responses import ApiResponse
 from packages.api.schemas.knowledge_source import (
     ALLOWED_INTERVALS,
     ConnectionTestSchema,
-    ConnectorTypesSchema,
     ConnectorTypeSchema,
+    ConnectorTypesSchema,
     CredentialsSchema,
     CredentialStatusSchema,
     ExternalDocumentListSchema,
@@ -59,6 +59,7 @@ from packages.api.schemas.knowledge_source import (
     ValidationSchema,
 )
 from packages.config.loader import settings
+from packages.connectors import webhooks
 from packages.connectors.access import remap_access
 from packages.connectors.base import validate_against_schema
 from packages.connectors.common import COMMON_FIELDS, split_config
@@ -67,7 +68,6 @@ from packages.connectors.credentials import CredentialConfigurationError, Creden
 from packages.connectors.http import AuthenticationFailed, ConnectorHttpError
 from packages.connectors.models import DiscoveryContext
 from packages.connectors.registry import default_registry
-from packages.connectors import webhooks
 from packages.connectors.scheduling import (
     SourceNotSyncable,
     SyncAlreadyRunning,
@@ -87,7 +87,9 @@ from packages.domain.models.knowledge_source import (
     SourceSyncRun,
 )
 from packages.infrastructure.container import ApplicationContainer
-from packages.knowledge.pipelines.ingestion import PIPELINE_VERSION  # noqa: F401 - re-exported for parity with other routers
+from packages.knowledge.pipelines.ingestion import (
+    PIPELINE_VERSION,  # noqa: F401 - re-exported for parity with other routers
+)
 from packages.sdk.iam.models import CurrentUser  # noqa: F401
 
 router = APIRouter(prefix="/knowledge-sources", tags=["Knowledge Sources"], dependencies=[Depends(require_admin())])
@@ -217,7 +219,7 @@ async def list_types():
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="Aggregate source health",
 )
-async def summary(request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def summary(request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     by_status = dict(
@@ -284,7 +286,7 @@ async def summary(request: Request, container: ApplicationContainer = Depends(ge
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="External identity mappings",
 )
-async def list_mappings(request: Request, provider: str | None = Query(default=None), container: ApplicationContainer = Depends(get_scoped_container)):
+async def list_mappings(request: Request, provider: str | None = Query(default=None), container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     stmt = select(IdentityMapping).where(IdentityMapping.tenant_id == tenant_id).order_by(IdentityMapping.provider, IdentityMapping.external_id)
     if provider:
@@ -302,7 +304,7 @@ async def list_mappings(request: Request, provider: str | None = Query(default=N
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Map an external user or group to an internal user or role",
 )
-async def upsert_mapping(payload: IdentityMappingSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def upsert_mapping(payload: IdentityMappingSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     if not _registry.is_available(payload.provider):
         raise HTTPException(status_code=422, detail=f"Unknown provider '{payload.provider}'.")
@@ -332,7 +334,7 @@ async def upsert_mapping(payload: IdentityMappingSchema, request: Request, conta
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_DELETE))],
     summary="Remove an identity mapping",
 )
-async def delete_mapping(mapping_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def delete_mapping(mapping_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     row = await session.get(IdentityMapping, mapping_id)
@@ -353,7 +355,7 @@ async def delete_mapping(mapping_id: UUID, request: Request, container: Applicat
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Validate and test a configuration before saving it",
 )
-async def test_unsaved(payload: TestConnectionSchema, container: ApplicationContainer = Depends(get_scoped_container)):
+async def test_unsaved(payload: TestConnectionSchema, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     errors, connector = await _check_config(payload.type, payload.configuration, payload.credentials)
     validation = ValidationSchema(ok=not errors, errors=errors)
     if errors:
@@ -378,7 +380,7 @@ async def test_unsaved(payload: TestConnectionSchema, container: ApplicationCont
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Create a knowledge source (paused until you start the first sync)",
 )
-async def create_source(payload: SourceCreateSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def create_source(payload: SourceCreateSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     errors, connector = await _check_config(payload.type, payload.configuration, payload.credentials, check_credentials=payload.credentials is not None)
     if errors:
@@ -420,7 +422,7 @@ async def create_source(payload: SourceCreateSchema, request: Request, container
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="List knowledge sources",
 )
-async def list_sources(request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def list_sources(request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     rows = (await session.execute(select(KnowledgeSource).where(KnowledgeSource.tenant_id == tenant_id, KnowledgeSource.is_deleted.is_(False)).order_by(KnowledgeSource.name))).scalars().all()
@@ -434,7 +436,7 @@ async def list_sources(request: Request, container: ApplicationContainer = Depen
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="One knowledge source",
 )
-async def get_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def get_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -447,7 +449,7 @@ async def get_source(source_id: UUID, request: Request, container: ApplicationCo
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Edit a knowledge source",
 )
-async def update_source(source_id: UUID, payload: SourceUpdateSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def update_source(source_id: UUID, payload: SourceUpdateSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -497,7 +499,7 @@ async def update_source(source_id: UUID, payload: SourceUpdateSchema, request: R
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_DELETE))],
     summary="Delete a source (its documents are archived, credentials destroyed)",
 )
-async def delete_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def delete_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     # request_cancel runs in its own transaction and closes the shared session, so do it before loading the source:
     # edits to an object loaded earlier would be made on a detached instance and silently lost.
@@ -522,7 +524,7 @@ async def delete_source(source_id: UUID, request: Request, container: Applicatio
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_CREDENTIALS))],
     summary="Set or rotate the source's credentials (write-only)",
 )
-async def set_credentials(source_id: UUID, payload: CredentialsSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def set_credentials(source_id: UUID, payload: CredentialsSchema, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -551,7 +553,7 @@ async def set_credentials(source_id: UUID, payload: CredentialsSchema, request: 
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_CREDENTIALS))],
     summary="Revoke the source's credentials",
 )
-async def revoke_credentials(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def revoke_credentials(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -583,7 +585,7 @@ async def _connector_for(session, source: KnowledgeSource):
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Test the saved connection",
 )
-async def test_saved(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def test_saved(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -604,7 +606,7 @@ async def test_saved(source_id: UUID, request: Request, container: ApplicationCo
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="List what a sync would ingest (nothing is stored)",
 )
-async def preview(source_id: UUID, request: Request, limit: int = Query(default=20, ge=1, le=50), container: ApplicationContainer = Depends(get_scoped_container)):
+async def preview(source_id: UUID, request: Request, limit: int = Query(default=20, ge=1, le=50), container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -636,7 +638,7 @@ async def preview(source_id: UUID, request: Request, limit: int = Query(default=
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Start a sync now",
 )
-async def start_sync(source_id: UUID, request: Request, background_tasks: BackgroundTasks, payload: SyncRequestSchema | None = None, container: ApplicationContainer = Depends(get_scoped_container)):
+async def start_sync(source_id: UUID, request: Request, background_tasks: BackgroundTasks, payload: SyncRequestSchema | None = None, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -663,7 +665,7 @@ async def start_sync(source_id: UUID, request: Request, background_tasks: Backgr
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Stop the running sync (between documents)",
 )
-async def cancel_sync(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def cancel_sync(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     await _get_source(container.database.session(), tenant_id, source_id)
     if not await request_cancel(container, source_id, tenant_id):
@@ -678,7 +680,7 @@ async def cancel_sync(source_id: UUID, request: Request, container: ApplicationC
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Pause syncing",
 )
-async def pause_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def pause_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -693,7 +695,7 @@ async def pause_source(source_id: UUID, request: Request, container: Application
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Resume syncing",
 )
-async def resume_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def resume_source(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, user_id = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -722,7 +724,7 @@ def _run_schema(run: SourceSyncRun) -> SyncRunSchema:
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="Sync history",
 )
-async def list_runs(source_id: UUID, request: Request, limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0), container: ApplicationContainer = Depends(get_scoped_container)):
+async def list_runs(source_id: UUID, request: Request, limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0), container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     await _get_source(session, tenant_id, source_id)
@@ -738,7 +740,7 @@ async def list_runs(source_id: UUID, request: Request, limit: int = Query(defaul
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="One sync run, with its errors",
 )
-async def get_run(source_id: UUID, run_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def get_run(source_id: UUID, run_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     run = await session.get(SourceSyncRun, run_id)
@@ -756,7 +758,7 @@ async def get_run(source_id: UUID, run_id: UUID, request: Request, container: Ap
 async def list_documents(
     source_id: UUID, request: Request, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
     doc_status: str | None = Query(default=None, alias="status"), q: str | None = Query(default=None, max_length=200),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id, _ = _ids(request)
     session = container.database.session()
@@ -797,7 +799,7 @@ async def list_documents(
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_WRITE))],
     summary="Clear a document's failure count so the next sync retries it",
 )
-async def retry_document(source_id: UUID, record_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def retry_document(source_id: UUID, record_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     record = await session.get(ExternalDocumentRecord, record_id)
@@ -813,7 +815,7 @@ async def retry_document(source_id: UUID, record_id: UUID, request: Request, con
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="Connection health of one source",
 )
-async def source_health(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def source_health(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -845,7 +847,7 @@ async def source_health(source_id: UUID, request: Request, container: Applicatio
     dependencies=[Depends(require_permission(Permission.KNOWLEDGE_SOURCES_READ))],
     summary="How this source's permissions are applied, and what is not mapped yet",
 )
-async def source_permissions(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container)):
+async def source_permissions(source_id: UUID, request: Request, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     tenant_id, _ = _ids(request)
     session = container.database.session()
     source = await _get_source(session, tenant_id, source_id)
@@ -876,7 +878,7 @@ async def source_permissions(source_id: UUID, request: Request, container: Appli
 
 # ====================================================================== webhook
 @webhook_router.post("/sources/{source_id}", status_code=status.HTTP_202_ACCEPTED, summary="Change notification from the source")
-async def source_webhook(source_id: UUID, request: Request, background_tasks: BackgroundTasks, container: ApplicationContainer = Depends(get_scoped_container)):
+async def source_webhook(source_id: UUID, request: Request, background_tasks: BackgroundTasks, container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     """
     Authenticated by the per-source secret (`X-Webhook-Secret`, or `clientState` for Microsoft Graph), not by a user
     token: the caller is the external system. Body (all optional): `{"external_ids": [...]}` refreshes just those items
