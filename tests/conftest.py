@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import uuid4
 
 # Must run before any packages.* import: pydantic-settings lets real environment
 # variables win over .env.
@@ -252,7 +253,9 @@ async def client(container: ApplicationContainer) -> AsyncIterator[AsyncClient]:
     app.state.container = container
 
     try:
-        transport = ASGITransport(app=app)
+        # Its own address per test: anonymous requests are rate limited by address, so the whole suite
+        # would otherwise share one minute's allowance.
+        transport = ASGITransport(app=app, client=(f"test-{uuid4()}", 123))
         async with AsyncClient(transport=transport, base_url="http://testserver") as http_client:
             yield http_client
     finally:
