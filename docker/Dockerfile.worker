@@ -78,6 +78,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY --chown=app:app . .
 
+# See docker/Dockerfile's matching comment: /app belongs to root.
+RUN install -d -o app -g app /app/storage /app/storage/temp
+
 USER app
 
 # arq's own built-in health check (docs/BUGS.md item 21) — reads the Redis

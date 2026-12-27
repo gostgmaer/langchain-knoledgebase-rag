@@ -73,7 +73,8 @@ services:
   # docs/DEPLOYMENT.md §7 for the real mechanism (start the idle color, wait for it to go healthy
   # so both run briefly side by side, then drain and stop the old one).
   traefik:
-    image: traefik:v3.2
+    # 3.6 or newer: older releases cannot talk to Docker Engine 29 (minimum API 1.44) and route nothing.
+    image: traefik:v3.6
 
     restart: always
 
@@ -113,6 +114,11 @@ services:
 
     env_file:
       - .env
+
+    # `migrate` owns the schema. The restricted rag_app role may not alter tables, so with the
+    # default (true) the API fails to start.
+    environment:
+      SCHEMA_INIT_AT_STARTUP: "false"
 
     secrets: *app-secrets
 
@@ -156,6 +162,11 @@ services:
     env_file:
       - .env
 
+    # `migrate` owns the schema. The restricted rag_app role may not alter tables, so with the
+    # default (true) the API fails to start.
+    environment:
+      SCHEMA_INIT_AT_STARTUP: "false"
+
     secrets: *app-secrets
 
     labels:
@@ -196,6 +207,15 @@ services:
     # (Compose would otherwise wrap a shell-form command as its own `/bin/sh -c "..."`, needing a
     # second shell layer the exec-form array skips entirely).
     command: ["python", "-m", "packages.worker.main"]
+
+    # Replaces the image's own check, which asks the API's port and so always failed here. Goes through
+    # the secrets wrapper because a health check does not inherit what the entrypoint exported.
+    healthcheck:
+      test: ["CMD", "sh", "scripts/docker_secrets_entrypoint.sh", "arq", "packages.worker.main.WorkerSettings", "--check"]
+      interval: 60s
+      timeout: 45s
+      start_period: 60s
+      retries: 3
 
     restart: always
 

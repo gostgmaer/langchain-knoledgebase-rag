@@ -239,6 +239,9 @@ instead and the old color is left running, untouched — a real rollback on fail
 deploy that might leave things broken. First-ever deploy (neither color running yet) starts
 `api_blue`, same as any other deploy, with no old color to drain afterward.
 
+Once the new color is serving, the script also brings `worker`, `traefik` and `backup` up to date (and
+starts them on the first deploy).
+
 **Not changed**: `worker` stays single-instance with `restart: always`, same as before. It doesn't
 serve HTTP traffic that needs a gap-free cutover the way `api` does — arq job state lives in
 Redis, so a brief worker restart just delays in-flight jobs rather than dropping a live request;

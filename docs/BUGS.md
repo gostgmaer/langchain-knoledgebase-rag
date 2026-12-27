@@ -2598,6 +2598,26 @@ provider. Not verified: the production images/compose file, and a real LLM or Up
 - **`.chroma_data/` is no longer tracked.** No code reads it (`CHROMA_DIRECTORY` is `./storage/chroma`). It is
   still in the git history.
 
+### 72. ✅ The production stack could not have worked: found by running the real images
+
+Built both production images and ran them the way `docker-compose.prod.yml` does (secrets file, restricted
+`rag_app` role, 2 GB limit, no shared volumes), against stub AI and Upload services.
+
+- **Every upload was a 500.** `/app` belongs to root, so the app could not create `storage/`. The images now
+  create it, owned by the app user.
+- **The API did not start** as `rag_app` unless `SCHEMA_INIT_AT_STARTUP=false` had been set by hand; the
+  compose file now sets it.
+- **`deploy_blue_green.sh` never started or updated `worker`, `traefik` or `backup`**: a first deploy had no
+  public entrypoint and nothing processing uploads, later ones kept the old worker. It now does.
+- **Traefik v3.2 cannot talk to Docker Engine 29** and routed nothing there; now v3.6.
+- **The worker was always `unhealthy`**: it inherited the API's health check. It has its own now.
+- **`.dockerignore` let `secrets/`, `storage/` (database backups included) and `uploads/` into the image** when
+  built on a developer's machine. CI builds were not affected.
+
+**Verified** on the rebuilt image: migrations, upload, retry, re-index, chat with tool approval, routing
+through Traefik, both health checks, and the web image. The deploy script itself was only run against a fake
+`docker` command that records the calls, not a real deploy.
+
 ---
 
 ## 📝 Doc-only — code was already fine, `docs/BUILD_STATUS.md` was stale
