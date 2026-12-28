@@ -243,11 +243,21 @@ class IngestionPipeline:
         Embedding rows do, keyed by chunk), and re-picking up the
         current default is the actual point of scheduled re-indexing:
         catching up documents after an embedding model change.
+
+        The old chunks are only deleted once the new ones are ready to
+        store, so a failed download or an embedding-provider outage
+        leaves the document exactly as searchable as before. For the
+        same reason a failure never marks the document FAILED: its
+        previous chunks are still good.
         """
 
         document = await self.document_repository.get(document_id)
         if document is None:
             raise ValueError(f"Cannot reindex: no document with id {document_id}")
+        if document.source_id is not None:
+            # Its file_id is a synthetic "ext:..." id, not an Upload Service file: only a sync of
+            # its knowledge source can fetch the content again.
+            raise ValueError(f"Cannot reindex: document {document_id} belongs to a knowledge source")
 
         profile = await self.model_profile_repository.get_default()
         if profile is None:
@@ -259,10 +269,12 @@ class IngestionPipeline:
             / f"reindex_{document.id}{document.extension}"
         )
 
+        stage = "downloading"
         try:
             content = await self.upload_client.files.download(
                 document.file_id,
                 tenant_id=str(document.tenant_id),
+                user_id=str(document.uploaded_by) if document.uploaded_by else None,
             )
             scratch_path.write_bytes(content)
 
@@ -279,19 +291,25 @@ class IngestionPipeline:
                 chunking_strategy=previous_choice if previous_choice in ("auto", "recursive", "markdown", "semantic") else "recursive",
             )
 
-            await self.vector_store.store.delete_document(
-                tenant_id=document.tenant_id,
-                document_id=document.id,
-            )
-
+            stage = "extracting"
             loaded_documents = await self._load(request)
+            stage = "cleaning"
             cleaned_documents = await self._clean(loaded_documents)
+            stage = "chunking"
             chunked_documents = await self._split(cleaned_documents, request)
+            stage = "embedding"
             embeddings = await self._embed(chunked_documents, request, document.id)
             provenance = await self._provenance(request)
             self._stamp_chunks(embeddings, provenance)
 
+            stage = "indexing"
+            await self.vector_store.store.delete_document(
+                tenant_id=document.tenant_id,
+                document_id=document.id,
+            )
             await self.vector_store.store.add_many(embeddings)
+            # The delete above removed the summary representation too.
+            await self._store_summary_representation(chunked_documents, request, document.id)
             self._record_processing(document, request, provenance, chunked_documents)
 
             document.metadata_ = {
@@ -302,9 +320,8 @@ class IngestionPipeline:
             document.status = DocumentStatus.READY
             await self.document_repository.session.flush()
 
-        except Exception:
-            document.status = DocumentStatus.FAILED
-            await self.document_repository.session.flush()
+        except Exception as exc:
+            exc.ingestion_stage = stage  # type: ignore[attr-defined]
             raise
 
         finally:

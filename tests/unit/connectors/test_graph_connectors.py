@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 
 from packages.connectors.http import AuthenticationFailed
-from packages.connectors.models import ExternalDocument
 from packages.connectors.sources.sharepoint import OneDriveConnector, SharePointConnector
 from packages.connectors.sources.teams import TeamsConnector
 from tests.unit.connectors.helpers import client, collect, context
@@ -201,7 +202,13 @@ async def test_onedrive_reads_the_named_users_drive():
 
 
 # ------------------------------------------------------------------ Teams
-def message(msg_id, text, author="Dana", created="2026-09-24T10:00:00Z", **extra):
+def recent(days):
+    """Inside the connector's history window whenever the suite runs."""
+    return (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def message(msg_id, text, author="Dana", created=None, **extra):
+    created = created or recent(10)
     return {
         "id": msg_id, "messageType": "message", "createdDateTime": created, "lastModifiedDateTime": created,
         "from": {"user": {"id": "u1", "displayName": author}}, "body": {"contentType": "html", "content": f"<p>{text}</p>"},
@@ -237,7 +244,7 @@ def teams(config=None):
         if path.endswith("/replies") and "/messages/m1/" not in path:
             return httpx.Response(200, json={"value": []})
         if path.endswith("/messages/m1/replies"):
-            return httpx.Response(200, json={"value": [message("r1", "Every 90 days, see the runbook.", author="Sam", created="2026-09-25T08:30:00Z")]})
+            return httpx.Response(200, json={"value": [message("r1", "Every 90 days, see the runbook.", author="Sam", created=recent(9))]})
         if path.endswith(("/channels/c2/messages", "/channels/c3/messages")):
             return httpx.Response(200, json={"value": []})
         if path.endswith("/teams/11111111-1111-1111-1111-111111111111/members"):

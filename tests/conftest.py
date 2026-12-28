@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import uuid4
 
 # Must run before any packages.* import: pydantic-settings lets real environment
 # variables win over .env.
@@ -34,6 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.infrastructure.container import ApplicationContainer
 from packages.infrastructure.database.session import current_session
+from packages.shared.logging import configure_logger
+
+# As the app does at startup. structlog's unconfigured renderer prints all local variables with every
+# logged exception, which takes over a minute when a container or app is among them.
+configure_logger()
 
 
 class _RBACDisabledFeatureFlagService:
@@ -234,7 +240,12 @@ async def client(container: ApplicationContainer) -> AsyncIterator[AsyncClient]:
     trans = await connection.begin()
 
     def _make_session() -> AsyncSession:
-        return AsyncSession(bind=connection, join_transaction_mode="create_savepoint")
+        # Like production's resolve_session(): everything inside one request shares its session.
+        bound = current_session.get()
+        if bound is not None:
+            return bound
+        # expire_on_commit=False like production's session factory, see db_session above.
+        return AsyncSession(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False)
 
     container.database.session.override(providers.Factory(_make_session))
     container.feature_flags.service.override(providers.Object(_RBACDisabledFeatureFlagService()))
@@ -242,7 +253,9 @@ async def client(container: ApplicationContainer) -> AsyncIterator[AsyncClient]:
     app.state.container = container
 
     try:
-        transport = ASGITransport(app=app)
+        # Its own address per test: anonymous requests are rate limited by address, so the whole suite
+        # would otherwise share one minute's allowance.
+        transport = ASGITransport(app=app, client=(f"test-{uuid4()}", 123))
         async with AsyncClient(transport=transport, base_url="http://testserver") as http_client:
             yield http_client
     finally:

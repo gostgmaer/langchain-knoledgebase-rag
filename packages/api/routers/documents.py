@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import select
 
 from packages.api.dependencies import (
@@ -48,6 +49,7 @@ from packages.knowledge.pipelines.ingestion import PIPELINE_VERSION
 from packages.knowledge.schemas import ChunkingStrategy, IngestionRequest
 from packages.sdk.common.exceptions import SDKException
 from packages.shared.logging import get_logger
+from packages.worker.jobs import cleanup_orphaned_scratch_files
 
 logger = get_logger(__name__)
 
@@ -85,7 +87,7 @@ async def upload_document(
         default="tenant",
         description="'restricted' documents are retrievable by administrators only.",
     ),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -112,27 +114,26 @@ async def upload_document(
             ),
         )
 
-    content = await file.read()
+    # Client-supplied: some clients send a full path, and it is used in file names and the UI.
+    file_name = re.split(r"[\\/]", file.filename)[-1]
 
-    # Checked after reading, not against file.size — Starlette's
-    # UploadFile.size isn't reliably populated for every upload
-    # transport (multipart streaming can leave it None), but the
-    # actual bytes read are always the real, correct length.
     max_file_size = await container.platform_settings.service().get("max_file_size")
+
+    # One byte past the limit is enough to know it is too large, without
+    # loading the rest into memory. The real bytes are measured because
+    # Starlette's UploadFile.size can be None.
+    content = await file.read(max_file_size + 1)
     if len(content) > max_file_size:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=(
-                f"File is {len(content)} bytes, exceeding the "
-                f"{max_file_size}-byte limit."
-            ),
+            detail=f"File exceeds the {max_file_size}-byte limit.",
         )
 
     upload_client = container.upload.client()
     try:
         uploaded_file = await upload_client.uploads.upload(
             file=BytesIO(content),
-            filename=file.filename,
+            filename=file_name,
             content_type=file.content_type or "application/octet-stream",
             tenant_id=str(tenant_id),
             user_id=str(user_id),
@@ -161,12 +162,12 @@ async def upload_document(
             detail=str(exc),
         ) from exc
 
-    # A local scratch copy, deleted once ingestion finishes (packages/api/routers/documents.py
-    # ::_ingest_in_background) — the Upload Service call above is the durable copy now, this is
-    # only here because the loader/splitter pipeline (packages/knowledge/pipelines/ingestion.py)
-    # needs a real local Path to read from.
+    # A local scratch copy, because the loader/splitter pipeline (packages/knowledge/pipelines/
+    # ingestion.py) needs a real local Path. The durable copy is the Upload Service's: a worker
+    # that cannot see this file (separate container) downloads its own. Named without the client's
+    # file name, which must never decide where this process writes.
     settings.storage.temp_directory.mkdir(parents=True, exist_ok=True)
-    scratch_path = settings.storage.temp_directory / f"{uuid4()}_{file.filename}"
+    scratch_path = settings.storage.temp_directory / f"{uuid4()}{extension}"
     scratch_path.write_bytes(content)
 
     ingestion_request = IngestionRequest(
@@ -175,7 +176,7 @@ async def upload_document(
         knowledge_base_id=knowledge_base.id,
         file=scratch_path,
         file_id=uploaded_file.id,
-        document_name=file.filename,
+        document_name=file_name,
         chunking_strategy=chunking_strategy,
         uploaded_by=user_id,
         document_type=document_type,
@@ -189,7 +190,7 @@ async def upload_document(
         UploadJob(
             tenant_id=tenant_id,
             user_id=user_id,
-            file_name=file.filename,
+            file_name=file_name,
         )
     )
 
@@ -200,27 +201,41 @@ async def upload_document(
         resource_type="upload_job",
         resource_id=upload_job.id,
         detail={
-            "file_name": file.filename,
+            "file_name": file_name,
             "size_bytes": len(content),
             "chunking_requested": chunking_strategy,
         },
     )
 
+    # Committed before anything else can run the ingestion: a worker picks a job up within
+    # milliseconds, and must find the upload job (and a first-ever knowledge base) already there.
+    await container.database.session().commit()
+
+    # In a deployment where the worker has its own filesystem nobody else deletes this process's
+    # scratch files; clear out old ones as new uploads arrive.
+    background_tasks.add_task(cleanup_orphaned_scratch_files, {})
+
+    queued = False
     pool = container.queue.pool()
     if pool is not None:
         # Real queued ingestion (packages/worker/jobs.py::ingest_document_job)
-        # — gets retry on failure via the worker's max_tries, unlike the
-        # in-process fallback below.
-        job = await pool.enqueue_job(
-            "ingest_document_job",
-            ingestion_request,
-            str(scratch_path),
-            str(upload_job.id),
-        )
-        upload_job.job_id = job.job_id if job is not None else None
-        await upload_jobs.update(upload_job)
-    else:
-        # Redis was unreachable at API startup (packages/api/lifespan.py) —
+        # — retried on failure, unlike the in-process fallback below.
+        try:
+            job = await pool.enqueue_job(
+                "ingest_document_job",
+                ingestion_request,
+                str(scratch_path),
+                str(upload_job.id),
+            )
+            queued = True
+        except (RedisError, OSError) as exc:
+            logger.warning("Job queue unreachable, ingesting in-process", error=str(exc))
+        else:
+            upload_job.job_id = job.job_id if job is not None else None
+            await upload_jobs.update(upload_job)
+
+    if not queued:
+        # Redis was unreachable, now or at API startup (packages/api/lifespan.py) —
         # degrade to running ingestion in-process rather than failing the
         # upload outright.
         background_tasks.add_task(
@@ -235,7 +250,7 @@ async def upload_document(
         message="Document accepted for background ingestion.",
         data=DocumentUploadResponseSchema(
             status=DocumentStatus.PENDING,
-            document_name=file.filename,
+            document_name=file_name,
             file_id=uploaded_file.id,
             upload_job_id=upload_job.id,
         ),
@@ -368,7 +383,7 @@ async def list_documents(
     offset: int = Query(default=0, ge=0),
     knowledge_base_id: UUID | None = Query(default=None),
     source_id: UUID | None = Query(default=None, description="Only documents from this knowledge source."),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -405,7 +420,7 @@ async def list_documents(
 async def get_document(
     document_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -442,7 +457,7 @@ async def list_document_chunks(
     request: Request,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -522,7 +537,7 @@ async def list_document_chunks(
 async def list_document_versions(
     document_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -593,29 +608,27 @@ async def _queue_reindex(
     dependencies=[Depends(require_permission(Permission.DOCUMENTS_WRITE))],
     summary="Re-index every document processed by an older (or unrecorded) pipeline",
     description=(
-        "Queues a re-index for this workspace's current, ready documents whose recorded pipeline version "
-        f"is not the running one (or was never recorded). Runs in the background, one document at a time "
+        "Queues a re-index for this workspace's current, ready uploads whose recorded pipeline version "
+        "is not the running one (or was never recorded). Documents of a knowledge source are skipped: "
+        "syncing the source refreshes them. Runs in the background, one document at a time "
         "per worker; the previous chunks stay searchable until each document's new ones are stored."
     ),
 )
 async def reindex_outdated(
     request: Request,
     background_tasks: BackgroundTasks,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
 
-    rows = await container.repositories.document().list_by_tenant(tenant_id, limit=200, offset=0)
-    outdated = [
-        d.id
-        for d in rows
-        if d.is_current and d.status == DocumentStatus.READY and d.processing_version != PIPELINE_VERSION
-    ]
+    documents = container.repositories.document()
+    total = await documents.count_by_tenant(tenant_id)
+    outdated = await documents.list_outdated_ids(tenant_id, PIPELINE_VERSION)
     await _queue_reindex(container, background_tasks, outdated, user_id)
     return ApiResponse(
         message="Re-index queued.",
-        data=ReindexResponseSchema(queued=len(outdated), skipped=len(rows) - len(outdated)),
+        data=ReindexResponseSchema(queued=len(outdated), skipped=total - len(outdated)),
     )
 
 
@@ -635,7 +648,7 @@ async def reindex_document(
     document_id: UUID,
     request: Request,
     background_tasks: BackgroundTasks,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -647,6 +660,11 @@ async def reindex_document(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only the current version of a document can be re-indexed.",
+        )
+    if document.source_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This document comes from a knowledge source. Sync the source to refresh it.",
         )
 
     await _queue_reindex(container, background_tasks, [document_id], user_id)
@@ -669,7 +687,7 @@ async def update_document(
     document_id: UUID,
     payload: DocumentUpdateSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -744,7 +762,7 @@ async def update_document(
 async def delete_document(
     document_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -829,9 +847,9 @@ async def _ingest_in_background(
                 upload_job = await upload_jobs.get(upload_job_id)
                 if upload_job is not None:
                     await upload_jobs.mark_failed(
-                    upload_job,
-                    f"[{getattr(exc, 'ingestion_stage', 'unknown')}] {exc}",
-                )
+                        upload_job,
+                        f"[{getattr(exc, 'ingestion_stage', 'unknown')}] {exc}",
+                    )
         except Exception:
             logger.exception("Could not record upload job failure")
 

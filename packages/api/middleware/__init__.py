@@ -25,9 +25,20 @@ def register_middlewares(app: FastAPI) -> None:
     """
 
     #
-    # Authentication (innermost — runs last, right before the route,
-    # so it can override TenantMiddleware's header-or-default fallback
-    # with a genuinely IAM-verified identity when one is available)
+    # Rate limiting (innermost: runs right after Authentication, because
+    # its bucket is the *verified* tenant). It used to run first and
+    # trust the X-Tenant-ID header, so a caller could escape the limit by
+    # changing the header, or use up another tenant's budget by sending
+    # that tenant's id. Requests Authentication rejects never get here.
+    #
+    app.add_middleware(
+        RateLimitMiddleware,
+    )
+
+    #
+    # Authentication (runs after TenantMiddleware, so it can override
+    # its header-or-default fallback with a genuinely IAM-verified
+    # identity when one is available)
     #
     app.add_middleware(
         AuthenticationMiddleware,
@@ -52,17 +63,6 @@ def register_middlewares(app: FastAPI) -> None:
     #
     app.add_middleware(
         RequestIdMiddleware,
-    )
-
-    #
-    # Rate limiting (Production hardening's own pending gap — see
-    # packages/api/middleware/rate_limit.py). Registered here, just
-    # inside Metrics/CORS, so abusive traffic is rejected before it
-    # costs a request-id, a log line, tenant resolution, or an IAM
-    # round-trip.
-    #
-    app.add_middleware(
-        RateLimitMiddleware,
     )
 
     #

@@ -1,7 +1,7 @@
 # Conversation repository
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -158,7 +158,7 @@ class ConversationRepository(BaseRepository[Conversation]):
         `.status`.
         """
         conversation.status = ConversationStatus.PROCESSING
-        conversation.processing_started_at = datetime.utcnow()
+        conversation.processing_started_at = datetime.now(UTC).replace(tzinfo=None)
 
         return await self.update(conversation)
 

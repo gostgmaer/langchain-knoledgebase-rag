@@ -92,6 +92,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY --chown=app:app . .
 
+# /app itself belongs to root, so the app could not create storage/ and every upload failed.
+RUN install -d -o app -g app /app/storage /app/storage/temp
+
 USER app
 
 EXPOSE 8000

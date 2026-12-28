@@ -57,7 +57,7 @@ def _new_widget_public_id() -> str:
 async def create_agent(
     payload: CreateAgentRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -123,7 +123,7 @@ async def list_agents(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -154,7 +154,7 @@ async def list_agents(
 async def get_agent(
     agent_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -185,7 +185,7 @@ async def update_agent(
     agent_id: UUID,
     payload: UpdateAgentRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -257,7 +257,7 @@ async def update_agent(
 async def rotate_widget_id(
     agent_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 

@@ -109,7 +109,7 @@ async def test_a_pipeline_failure_returns_false_and_audits_reindex_failed_with_i
     call = audit.calls[0]
     assert call["action"] == "document.reindex_failed"
     assert call["tenant_id"] == tenant_id
-    assert call["detail"] == {"file_name": "policy.pdf", "stage": "embedding"}
+    assert call["detail"] == {"file_name": "policy.pdf", "stage": "embedding", "trigger": "manual"}
 
 
 @pytest.mark.asyncio

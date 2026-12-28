@@ -1,12 +1,12 @@
 name: CI
 
-# Test jobs (dependency-audit, backend test, frontend-test) were removed on request — not a focus
-# right now. Re-add test jobs (and gate build-and-deploy on them via `needs:`) when testing becomes
-# a priority again — see git history for the removed jobs' exact content.
+# Tests run on every pull request and push. Images are built and deployed only from a push to
+# main/master or a manual run, and only when the backend and frontend tests passed.
 
 on:
   push:
     branches: [main, master]
+  pull_request:
   # Manual runs always build the backend; frontend builds too unless skip_frontend is checked.
   # There's no "before" commit to diff against here, so this bypasses dorny/paths-filter entirely
   # (see the `changes` job below) instead of trying to feed it a meaningful comparison ref.
@@ -18,6 +18,143 @@ on:
         default: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: my_db_user
+          POSTGRES_PASSWORD: my_secure_password
+          POSTGRES_DB: my_database_name
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U my_db_user"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build a test environment (no real secrets — placeholders from .env.example)
+        run: |
+          cp .env.example .env
+          {
+            echo "DATABASE_URL=postgresql://my_db_user:my_secure_password@localhost:5432/my_database_name"
+            echo "REDIS_URL=redis://localhost:6379/0"
+            echo "POSTGRES_USER=my_db_user"
+            echo "POSTGRES_PASSWORD=my_secure_password"
+            echo "POSTGRES_DB=my_database_name"
+            echo "CONNECTOR_CREDENTIAL_KEYS=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          } >> .env
+
+      - name: Create the vector extension
+        run: |
+          PGPASSWORD=my_secure_password psql -h localhost -U my_db_user -d my_database_name -c "CREATE EXTENSION IF NOT EXISTS vector;"
+
+      # Real bug found via this workflow's own first observed run (docs/BUGS.md item 26): nothing
+      # here ever created the schema. tests/conftest.py's fixtures deliberately skip the app's
+      # lifespan (and therefore its create_all()/apply_schema_upgrades() auto-provisioning) on
+      # purpose, assuming the schema already exists — true on every local dev machine (which has
+      # run `docker compose up` at least once) but never true for this job's brand-new ephemeral
+      # Postgres service container. Integration tests failed with
+      # `relation "knowledge_sources" does not exist` as a direct result. `alembic upgrade head`
+      # is the same command docker-compose.prod.yml's `migrate` service runs (docs/DEPLOYMENT.md
+      # §4) - this also gives the migrations themselves real CI coverage for the first time.
+      - name: Run database migrations
+        run: uv run alembic upgrade head
+
+      - name: Run unit and workflow tests
+        run: uv run pytest tests/unit tests/workflow -q
+
+      - name: Run integration tests
+        run: uv run pytest tests/integration -q
+
+      - name: Run API contract tests
+        run: uv run pytest tests/api -q
+
+  frontend-test:
+    # docs/BUGS.md item 5: zero frontend test coverage existed at all — no test runner, no test
+    # files, nothing gating a UI regression. Runs the new Vitest suite (frontend/vitest.config.mts)
+    # plus a real type-check on every push/PR, same as the backend jobs above.
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run tests
+        run: pnpm test
+
+  # Reports known vulnerabilities without failing the run (continue-on-error): there is a backlog to
+  # work through first. Remove continue-on-error, and add this job to build-and-deploy's `needs:`, once
+  # it is clean.
+  dependency-audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Audit dependencies for known vulnerabilities
+        run: uv run pip-audit
+
   # Decides which image(s) this run actually needs.
   # - push: backend-only changes build only the backend image, frontend-only changes build only
   #   the frontend image, a change touching both (or neither path list below) builds both.
@@ -25,6 +162,7 @@ jobs:
   #   dorny/paths-filter already does by default for a `push` event.
   # - workflow_dispatch: always backend, frontend unless `skip_frontend` was checked.
   changes:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       backend: ${{ steps.decide.outputs.backend }}
@@ -82,7 +220,7 @@ jobs:
   # Until those are added, the build/push steps below succeed on their own and the deploy steps
   # fail at the SSH connection.
   build-and-deploy:
-    needs: changes
+    needs: [changes, test, frontend-test]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
 

@@ -1,5 +1,6 @@
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from packages.application.dto.conversation import (
     ConversationResponse,
     CreateConversationRequest,
 )
+from packages.application.exceptions import ConflictError
 from packages.application.services.conversation_service import (
     ConversationService,
 )
@@ -33,6 +35,8 @@ from packages.infrastructure.repositories.unit_of_work import (
 from packages.shared.logging import get_logger
 
 logger = get_logger(__name__)
+
+_GIVE_UP_RECOVERY_AFTER = timedelta(hours=1)
 
 
 def _extract_turn_tool_activity(
@@ -101,6 +105,7 @@ class ChatService:
         self,
         request: ChatRequest,
     ) -> ChatResponse:
+        processing_id: UUID | None = None
         try:
             conversation = await self._get_conversation(request)
 
@@ -119,6 +124,7 @@ class ChatService:
             # leaving recover_stuck_conversations_job nothing to find.
             await self._mark_processing(conversation.id)
             await self._uow.commit()
+            processing_id = conversation.id
 
             started = time.perf_counter()
             result = await self._graph.invoke(state)
@@ -128,6 +134,7 @@ class ChatService:
 
         except Exception:
             await self._uow.rollback()
+            await self._abandon_turn(processing_id)
             raise
 
     async def resume(
@@ -145,14 +152,21 @@ class ChatService:
         silent omission.
         """
 
+        processing_id: UUID | None = None
         try:
             conversation = await self._conversation_service.get(conversation_id)
+
+            # Resuming a thread that isn't paused just replays its last state, which would be
+            # saved as a second copy of the previous answer (a double-clicked "Approve").
+            if not await self._graph.has_pending_interrupt(conversation_id):
+                raise ConflictError("This conversation has no tool call waiting for approval.")
 
             # Same reasoning as chat()'s own committed mark — durably
             # persisted before the potentially-crashing call, not just
             # flushed (docs/mvpRAG.md v2.0).
             await self._mark_processing(conversation_id)
             await self._uow.commit()
+            processing_id = conversation_id
 
             started = time.perf_counter()
             result = await self._graph.resume(
@@ -165,6 +179,7 @@ class ChatService:
 
         except Exception:
             await self._uow.rollback()
+            await self._abandon_turn(processing_id)
             raise
 
     async def recover(
@@ -211,7 +226,37 @@ class ChatService:
 
         except Exception:
             await self._uow.rollback()
+            # Tried every few minutes: without an end, a turn that can never succeed would be
+            # sent to the LLM forever.
+            await self._abandon_turn(conversation_id, older_than=_GIVE_UP_RECOVERY_AFTER)
             raise
+
+    async def _abandon_turn(
+        self,
+        conversation_id: UUID | None,
+        *,
+        older_than: timedelta | None = None,
+    ) -> None:
+        """
+        Clears PROCESSING after a turn failed with an ordinary error. The caller has been told, so
+        the turn is over; left set, recover_stuck_conversations_job would mistake it for a crash
+        and re-run it. `None` means the turn failed before it was marked. Never raises: this runs
+        while the original error is being handled.
+        """
+        if conversation_id is None:
+            return
+        try:
+            entity = await self._uow.conversations.get(conversation_id)
+            started = entity.processing_started_at if entity is not None else None
+            if started is None:
+                return
+            if older_than is not None and datetime.now(UTC).replace(tzinfo=None) - started < older_than:
+                return
+            await self._uow.conversations.clear_processing(entity)
+            await self._uow.commit()
+        except Exception:
+            logger.exception("Could not clear a failed turn's marker", conversation_id=str(conversation_id))
+            await self._uow.rollback()
 
     async def _mark_processing(
         self,
@@ -355,10 +400,11 @@ class ChatService:
         check for that type and skip persistence/the "done" event, the
         same way it already has to for a normal completion.
         """
+        processing_id: UUID | None = None
         try:
             conversation = await self._get_conversation(request)
 
-            user_message = await self._save_user_message(
+            await self._save_user_message(
                 conversation,
                 request,
             )
@@ -387,6 +433,7 @@ class ChatService:
             # recoverable checkpoint state as a crash mid-invoke().
             await self._mark_processing(conversation.id)
             await self._uow.commit()
+            processing_id = conversation.id
 
             started = time.perf_counter()
 
@@ -404,6 +451,7 @@ class ChatService:
             await self._clear_processing(conversation.id)
 
             if pending_approval:
+                await self._uow.commit()
                 yield {
                     "type": "interrupt",
                     "tool_calls": pending_approval.get("tool_calls", []),
@@ -458,6 +506,7 @@ class ChatService:
 
         except Exception:
             await self._uow.rollback()
+            await self._abandon_turn(processing_id)
             raise
 
     async def _get_conversation(

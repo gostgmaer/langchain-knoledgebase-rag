@@ -32,11 +32,9 @@ async def health(
 
     redis_status = "healthy"
     try:
-        redis_client = Redis.from_url(
-            str(settings.redis.url), encoding="utf-8", decode_responses=True
-        )
-        await redis_client.ping()
-        await redis_client.aclose()
+        # Closed on failure too: this runs every few seconds, exactly while Redis is down.
+        async with Redis.from_url(str(settings.redis.url), encoding="utf-8", decode_responses=True) as redis_client:
+            await redis_client.ping()
     except Exception:
         redis_status = "unhealthy"
 

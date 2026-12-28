@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from packages.connectors.base import ConfigField, ValidationResult
+from packages.connectors.base import ConfigField
 from packages.connectors.http import ConnectorHttpError
 from packages.connectors.models import (
     ConnectionTestResult,

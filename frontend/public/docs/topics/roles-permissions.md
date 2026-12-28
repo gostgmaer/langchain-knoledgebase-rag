@@ -18,7 +18,7 @@ menu. An Admin browsing a tenant still sees every Admin-only page too; they're j
 that tenant's Dashboard, documents, and so on instead of their own.
 
 Model Profiles are the one exception to "scoped to one tenant" above: they're shared
-platform-wide, visible and editable by both Tenant Admins and Admins, not owned by any single
-tenant.
+platform-wide, not owned by any single tenant. Tenant Admins can see and use them; only Admins can
+add or change them.
 
 ![Role comparison](/docs/images/roles-permissions.png)

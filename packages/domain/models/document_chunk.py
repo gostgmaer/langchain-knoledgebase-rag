@@ -7,8 +7,8 @@ from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
-    ForeignKey,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     String,

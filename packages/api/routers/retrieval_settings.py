@@ -83,7 +83,7 @@ def _response(overrides: RetrievalOverrides, retrieval_strategy: str) -> Retriev
 )
 async def get_retrieval_settings(
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     service = container.graph.retrieval_settings()
@@ -108,7 +108,7 @@ async def get_retrieval_settings(
 async def update_retrieval_settings(
     payload: RetrievalSettingsUpdateSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)

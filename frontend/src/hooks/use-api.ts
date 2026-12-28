@@ -45,6 +45,7 @@ import type {
   CreatePromptVersionRequest,
   CreateApiKeyRequest,
   CreateToolRequest,
+  UpdateToolRequest,
   FeedbackRating,
   SearchRequest,
   SubmitFeedbackRequest,
@@ -568,6 +569,24 @@ export function useCreateTool() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateToolRequest) => tools.create(identity!, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tools", identity?.tenantId] }),
+  });
+}
+
+export function useUpdateTool() {
+  const identity = useIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateToolRequest }) => tools.update(identity!, id, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tools", identity?.tenantId] }),
+  });
+}
+
+export function useDeleteTool() {
+  const identity = useIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => tools.remove(identity!, id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tools", identity?.tenantId] }),
   });
 }

@@ -10,7 +10,13 @@ from packages.shared.logging import get_logger
 logger = get_logger(__name__)
 
 
-async def run_reindex(container: ApplicationContainer, document_id: UUID, actor_id: UUID | None) -> bool:
+async def run_reindex(
+    container: ApplicationContainer,
+    document_id: UUID,
+    actor_id: UUID | None,
+    *,
+    trigger: str = "manual",
+) -> bool:
     """
     Re-runs load -> clean -> split -> embed -> store for one document (same document id) in its own
     session, then records the outcome in the audit trail. Returns True on success. A failure leaves
@@ -33,7 +39,7 @@ async def run_reindex(container: ApplicationContainer, document_id: UUID, actor_
             action="document.reindexed",
             resource_type="document",
             resource_id=document_id,
-            detail={"file_name": file_name, "trigger": "manual"},
+            detail={"file_name": file_name, "trigger": trigger},
         )
         return True
     except Exception as exc:  # noqa: BLE001
@@ -45,6 +51,10 @@ async def run_reindex(container: ApplicationContainer, document_id: UUID, actor_
                 action="document.reindex_failed",
                 resource_type="document",
                 resource_id=document_id,
-                detail={"file_name": file_name, "stage": getattr(exc, "ingestion_stage", "unknown")},
+                detail={
+                    "file_name": file_name,
+                    "stage": getattr(exc, "ingestion_stage", "unknown"),
+                    "trigger": trigger,
+                },
             )
         return False

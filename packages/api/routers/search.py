@@ -44,7 +44,7 @@ router = APIRouter(
 async def search(
     payload: SearchRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 

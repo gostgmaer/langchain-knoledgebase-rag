@@ -2530,6 +2530,94 @@ Measured before touching anything, per this session's own established discipline
   `tests/integration/test_model_profile_service.py` (new),
   `tests/integration/test_postgres_memory_store.py` (new).
 
+### 70. ✅ Full-system audit: ingestion durability, transaction boundaries, tool approval, tenant isolation
+
+Whole-repo review followed by fixes, each with a regression test unless noted.
+
+**Requests and transactions**
+- **Responses were sent before the commit.** FastAPI runs the code after a dependency's `yield` once
+  the response is out, and `get_scoped_container` commits there: a client could be told "created" before
+  the row existed, or although the commit then failed. Every route now uses
+  `Depends(get_scoped_container, scope="function")`, except streaming `POST /chat` (`ChatService` commits
+  itself). `tests/unit/test_commit_before_response.py` fails if a new route forgets.
+- **Every 4xx/5xx leaked its session until garbage collection.** dependency-injector's `@inject` does not
+  pass a route's exception into a wrapped async generator, so no rollback ran and the pooled connection
+  stayed taken. Dependencies that yield no longer use `@inject`.
+
+**Ingestion and worker**
+- **Queued ingestion could not work in production**: the API passed the worker a path on its own
+  filesystem, and `docker-compose.prod.yml` shares no volume between them (dev hides this with a bind
+  mount). The worker now downloads the file from the Upload Service when it cannot see it.
+- **"Retried on failure" was not true**: arq only retries on `Retry`. Temporary failures now are, up to
+  `max_retries`; unreadable files are not. The job is enqueued after the commit, not before, and a queue
+  lost after startup falls back to in-process ingestion.
+- **Re-indexing could destroy documents**: old chunks were deleted before embedding, and the weekly sweep
+  committed even after a failure, so a provider outage would have emptied search. Chunks are now replaced
+  only once the new ones exist, in one transaction per document. Sweeps skip archived and failed documents
+  and those of knowledge sources (their content is not in the Upload Service); re-indexing one of the
+  latter by hand is a 409. `reindex-outdated` no longer stops at the newest 200 documents.
+- The scratch file name no longer contains the client's file name (path traversal on Windows).
+
+**Chat**
+- **Tool approval was missing from the web chat**: the stream ended with an `interrupt` event the page
+  ignored, so any question needing a tool got no answer. The page now shows the request with Allow / Don't
+  allow.
+- **An unanswered approval broke the conversation for good**: the open tool call stayed in the thread's
+  history, which providers reject. `close_open_tool_calls` closes it when the prompt is built.
+- Approving twice saved the previous answer again; it is now a 409.
+- A failed turn stayed `PROCESSING`, so the crash-recovery job re-ran it (and its LLM calls) every five
+  minutes forever. A failure now ends the turn, and recovery gives up after an hour. One failed recovery
+  can no longer abort the rest of the sweep.
+
+**API**
+- Observability's answer counts included every tenant's messages.
+- The rate limit trusted `X-Tenant-ID` before authentication: changing the header evaded it, and sending
+  another tenant's id used up theirs. It now runs after authentication, on the verified tenant.
+- Metrics: unmatched paths share one label (each 404 used to add one forever), and unhandled errors are
+  counted as 500. `X-Request-ID` is validated. Public routes stay up when IAM is down. Widget visitors never
+  have access to restricted documents, also with `AUTH_REQUIRED` off.
+- Tool definitions can be switched off, edited and deleted (`PATCH`/`DELETE /tool-definitions/{id}`, and on
+  the Tools page).
+
+**Verified:** 645 backend and 38 frontend tests, `next build`, and a live run of the API and worker as
+separate processes with separate storage, against a stub Upload Service and a stub OpenAI-compatible
+provider. Not verified: the production images/compose file, and a real LLM or Upload Service.
+
+### 71. ✅ Platform-wide configuration was open to every tenant's admin; CI ran no tests
+
+- **Platform Settings and model profile changes need `require_super_admin()`** (`TENANT_OVERRIDE_ROLES`).
+  They apply to all tenants, but any `ADMIN_ROLES` role could change them, and so could any tenant's API key
+  (which acts as `admin`). Tenant admins can still read model profiles, which they need to configure agents;
+  the Model Profiles page is read-only for them.
+- **`scripts/iam_rbac_seed.sql` had no `platform_settings:*` codes**, so with `enable_rbac` on nobody could
+  open Platform Settings, `super_admin` included. Re-run the script against IAM to get them.
+- **CI runs the backend and frontend tests again**, on pull requests and pushes, and only deploys when they
+  pass. The dependency audit is back too but only reports. The packages with a fixed release were
+  upgraded (`pypdf`, which parses uploaded files, and `aiohttp` among them); `chromadb` and `orjson` have
+  none yet. `orjson` is not imported by this app, only by `langsmith` and `chromadb`.
+- **`.chroma_data/` is no longer tracked.** No code reads it (`CHROMA_DIRECTORY` is `./storage/chroma`). It is
+  still in the git history.
+
+### 72. ✅ The production stack could not have worked: found by running the real images
+
+Built both production images and ran them the way `docker-compose.prod.yml` does (secrets file, restricted
+`rag_app` role, 2 GB limit, no shared volumes), against stub AI and Upload services.
+
+- **Every upload was a 500.** `/app` belongs to root, so the app could not create `storage/`. The images now
+  create it, owned by the app user.
+- **The API did not start** as `rag_app` unless `SCHEMA_INIT_AT_STARTUP=false` had been set by hand; the
+  compose file now sets it.
+- **`deploy_blue_green.sh` never started or updated `worker`, `traefik` or `backup`**: a first deploy had no
+  public entrypoint and nothing processing uploads, later ones kept the old worker. It now does.
+- **Traefik v3.2 cannot talk to Docker Engine 29** and routed nothing there; now v3.6.
+- **The worker was always `unhealthy`**: it inherited the API's health check. It has its own now.
+- **`.dockerignore` let `secrets/`, `storage/` (database backups included) and `uploads/` into the image** when
+  built on a developer's machine. CI builds were not affected.
+
+**Verified** on the rebuilt image: migrations, upload, retry, re-index, chat with tool approval, routing
+through Traefik, both health checks, and the web image. The deploy script itself was only run against a fake
+`docker` command that records the calls, not a real deploy.
+
 ---
 
 ## 📝 Doc-only — code was already fine, `docs/BUILD_STATUS.md` was stale

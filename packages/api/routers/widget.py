@@ -31,7 +31,7 @@ from packages.application.dto.chat import ChatRequest
 from packages.conversation.bootstrap import ensure_default_conversation
 from packages.domain.models.agent import Agent
 from packages.infrastructure.container import ApplicationContainer
-from packages.shared.access import set_retrieval_filters, set_retrieval_strategy
+from packages.shared.access import set_can_read_restricted, set_retrieval_filters, set_retrieval_strategy
 from packages.tools.context import fetch_enabled_tools, set_enabled_tools, set_widget_mode
 
 router = APIRouter(prefix="/widget", tags=["Widget"])
@@ -70,7 +70,7 @@ def _require_origin(agent: Agent, request: Request, response: Response) -> None:
 async def preflight(
     public_id: str,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     # A disabled/unknown widget, or a disallowed origin, still gets a plain 204 (no CORS headers)
     # rather than an error — the browser's own CORS enforcement then blocks the real request, and
@@ -97,7 +97,7 @@ async def get_config(
     public_id: str,
     request: Request,
     response: Response,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     agent = await _agent_for(public_id, container)
     _require_origin(agent, request, response)
@@ -125,7 +125,7 @@ async def chat(
     payload: WidgetChatRequestSchema,
     request: Request,
     response: Response,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     agent = await _agent_for(public_id, container)
     _require_origin(agent, request, response)
@@ -138,6 +138,9 @@ async def chat(
         )
 
     set_widget_mode(True)
+    # A website visitor never has clearance, even in development mode (AUTH_REQUIRED off), where
+    # anonymous API callers do.
+    set_can_read_restricted(False)
     # The widget's own tool allowlist (knowledge-base search + calculator) is independent of
     # Feature Flags — but an admin who's disabled enable_calculator platform-wide should see that
     # apply here too, not just on the authenticated /chat path (docs/BUGS.md item 38).

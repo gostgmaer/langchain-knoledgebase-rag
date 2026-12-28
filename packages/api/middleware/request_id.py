@@ -1,12 +1,15 @@
 # Middleware request id
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import structlog
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
+
+_VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):
@@ -46,10 +49,10 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         call_next,
     ) -> Response:
 
-        request_id = request.headers.get(
-            self.HEADER_NAME,
-            str(uuid4()),
-        )
+        # A caller's own id is kept for tracing across services, but only if it is a plain short
+        # token: it ends up in every log line and in 64-character database columns.
+        supplied = request.headers.get(self.HEADER_NAME, "")
+        request_id = supplied if _VALID_REQUEST_ID.fullmatch(supplied) else str(uuid4())
 
         request.state.request_id = request_id
 

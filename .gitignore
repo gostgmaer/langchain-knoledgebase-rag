@@ -23,6 +23,7 @@ secrets/postgres_password.txt
 htmlcov/
 
 storage/
+.chroma_data/
 
 uploads/
 

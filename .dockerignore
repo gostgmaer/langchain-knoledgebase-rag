@@ -86,3 +86,10 @@ temp/
 # Misc
 *.bak
 *.old
+
+# Real secrets, uploaded files and database backups must never be baked into an image
+secrets/
+storage/
+uploads/
+**/.env
+.claude/

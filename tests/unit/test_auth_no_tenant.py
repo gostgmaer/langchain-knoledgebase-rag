@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from packages.auth.service import AuthService, NoTenantError
 from packages.sdk.iam.models import CurrentUser
@@ -56,5 +57,5 @@ async def test_account_with_tenant_resolves():
 async def test_other_validation_errors_are_not_swallowed():
     service = AuthService(_Client({"tenantId": str(uuid4())}))  # missing id
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         await service.resolve("token", fail_open=False)

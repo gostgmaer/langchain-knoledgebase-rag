@@ -20,6 +20,7 @@ from packages.api.schemas.tool import (
     CreateToolRequestSchema,
     ToolListResponseSchema,
     ToolResponseSchema,
+    UpdateToolRequestSchema,
 )
 from packages.domain.enums.tool_status import ToolStatus
 from packages.domain.models.tool import Tool
@@ -53,7 +54,7 @@ def _slugify(name: str) -> str:
 async def create_tool(
     payload: CreateToolRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -111,7 +112,7 @@ async def list_tools(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -142,7 +143,7 @@ async def list_tools(
 async def get_tool(
     tool_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 
@@ -159,3 +160,89 @@ async def get_tool(
         message="Tool definition retrieved.",
         data=ToolResponseSchema.model_validate(tool),
     )
+
+
+async def _own_tool(container: ApplicationContainer, tool_id: UUID, tenant_id: UUID) -> Tool:
+    tool = await container.repositories.tool().get(tool_id)
+    if tool is None or tool.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tool definition not found.",
+        )
+    return tool
+
+
+@router.patch(
+    "/{tool_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=ApiResponse[ToolResponseSchema],
+    dependencies=[Depends(require_permission(Permission.TOOLS_WRITE))],
+    summary="Change or switch off a tool definition",
+    description="Updates only the fields sent. `is_active: false` removes the tool from chat from the next message on.",
+)
+async def update_tool(
+    tool_id: UUID,
+    payload: UpdateToolRequestSchema,
+    request: Request,
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
+):
+    tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    tool = await _own_tool(container, tool_id, tenant_id)
+
+    # Only the description may be cleared; null for any other field means "leave as it is".
+    changes = {
+        field: value
+        for field, value in payload.model_dump(exclude_unset=True).items()
+        if value is not None or field == "description"
+    }
+    for field, value in changes.items():
+        setattr(tool, field, value)
+    if "is_active" in changes:
+        tool.status = ToolStatus.ACTIVE if tool.is_active else ToolStatus.DISABLED
+    updated = await container.repositories.tool().update(tool)
+
+    if changes:
+        await container.audit().record(
+            tenant_id=tenant_id,
+            actor_id=require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID),
+            action="tool.updated",
+            resource_type="tool",
+            resource_id=updated.id,
+            # Field names only: configuration can hold credentials.
+            detail={"name": updated.name, "fields": sorted(changes), "is_active": updated.is_active},
+        )
+
+    return ApiResponse(
+        message="Tool definition updated.",
+        data=ToolResponseSchema.model_validate(updated),
+    )
+
+
+@router.delete(
+    "/{tool_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=ApiResponse[None],
+    dependencies=[Depends(require_permission(Permission.TOOLS_WRITE))],
+    summary="Delete a tool definition",
+    description="Deletes the definition for good. To take it out of chat temporarily, set `is_active` to false instead.",
+)
+async def delete_tool(
+    tool_id: UUID,
+    request: Request,
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
+):
+    tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    tool = await _own_tool(container, tool_id, tenant_id)
+    name = tool.name
+    await container.repositories.tool().delete(tool)
+
+    await container.audit().record(
+        tenant_id=tenant_id,
+        actor_id=require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID),
+        action="tool.deleted",
+        resource_type="tool",
+        resource_id=tool_id,
+        detail={"name": name},
+    )
+
+    return ApiResponse(message="Tool definition deleted.")

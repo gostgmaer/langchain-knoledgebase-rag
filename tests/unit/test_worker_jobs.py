@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import pytest
 
+from packages.application.services import reindex as reindex_module
 from packages.application.services import retention_service as retention_module
 from packages.worker import jobs as jobs_module
 
@@ -34,6 +35,7 @@ def _noop_request_scoped_session(monkeypatch):
         yield None
 
     monkeypatch.setattr(jobs_module, "request_scoped_session", _noop)
+    monkeypatch.setattr(reindex_module, "request_scoped_session", _noop)  # one per re-indexed document
 
 
 # ------------------------------------------------------------------ cleanup_orphaned_scratch_files
@@ -143,6 +145,9 @@ class _FakeDocumentRepo:
         self.last_cutoff = cutoff
         return self._stale
 
+    async def get(self, document_id):
+        return next(d for d in self._stale if d.id == document_id)
+
 
 def _fake_reindex_container(*, stale_documents, reindex_error_for: set[str] | None = None):
     reindex_error_for = reindex_error_for or set()
@@ -180,7 +185,7 @@ async def test_reindex_stale_documents_reindexes_every_stale_document_and_audits
 
 
 @pytest.mark.asyncio
-async def test_a_failing_document_does_not_stop_the_sweep_and_is_not_audited_as_reindexed():
+async def test_a_failing_document_does_not_stop_the_sweep_and_is_audited_as_failed():
     doc1 = SimpleNamespace(id=uuid4(), tenant_id=uuid4(), file_name="bad.pdf")
     doc2 = SimpleNamespace(id=uuid4(), tenant_id=uuid4(), file_name="good.pdf")
     container, audit = _fake_reindex_container(stale_documents=[doc1, doc2], reindex_error_for={str(doc1.id)})
@@ -188,8 +193,10 @@ async def test_a_failing_document_does_not_stop_the_sweep_and_is_not_audited_as_
     result = await jobs_module.reindex_stale_documents_job({"container": container})
 
     assert result == {"reindexed": 1, "failed": 1}
-    assert len(audit.calls) == 1
-    assert audit.calls[0]["resource_id"] == doc2.id
+    assert [(c["action"], c["resource_id"]) for c in audit.calls] == [
+        ("document.reindex_failed", doc1.id),
+        ("document.reindexed", doc2.id),
+    ]
 
 
 @pytest.mark.asyncio

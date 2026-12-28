@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import ColumnElement, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -241,16 +241,46 @@ class DocumentRepository(BaseRepository[Document]):
         Current documents not touched since `older_than` — Scheduled
         Re-indexing's candidate pool (docs/mvpRAG.md v1.1). Only
         `is_current` documents: a superseded version doesn't need
-        re-embedding, its successor already was.
+        re-embedding, its successor already was. Only READY ones:
+        re-indexing an ARCHIVED document would bring it back into search.
+        Never documents of a knowledge source: their content isn't in the
+        Upload Service, their source's own sync keeps them fresh.
         """
         stmt = (
             select(Document)
             .where(
                 Document.updated_at < older_than,
-                Document.is_current.is_(True),
+                *self._reindexable(),
             )
             .order_by(Document.updated_at.asc())
             .limit(limit)
         )
 
         return await self.scalars(stmt)
+
+    async def list_outdated_ids(
+        self,
+        tenant_id: UUID,
+        pipeline_version: str,
+    ) -> list[UUID]:
+        """Every re-indexable document of this tenant not processed by `pipeline_version`."""
+        stmt = (
+            select(Document.id)
+            .where(
+                Document.tenant_id == tenant_id,
+                Document.processing_version.is_distinct_from(pipeline_version),
+                *self._reindexable(),
+            )
+            .order_by(Document.created_at.desc())
+        )
+
+        return list((await self.session.execute(stmt)).scalars().all())
+
+    @staticmethod
+    def _reindexable() -> tuple[ColumnElement[bool], ...]:
+        return (
+            Document.is_current.is_(True),
+            Document.is_deleted.is_(False),
+            Document.status == DocumentStatus.READY,
+            Document.source_id.is_(None),
+        )

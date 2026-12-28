@@ -7,7 +7,6 @@ import re
 from rank_bm25 import BM25Okapi
 
 from packages.application.services.platform_settings_service import PlatformSettingsService
-
 from packages.knowledge.retrievers.base import BaseRetriever
 from packages.knowledge.retrievers.schemas import RetrievalRequest
 from packages.knowledge.vectorstores.manager import VectorStoreManager

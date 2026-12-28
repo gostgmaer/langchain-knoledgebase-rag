@@ -43,7 +43,7 @@ class ChatRequestSchema(BaseModel):
 
     stream: bool = False
 
-    filters: "ChatFiltersSchema | None" = Field(
+    filters: ChatFiltersSchema | None = Field(
         default=None,
         description="Restrict retrieval to documents with this metadata (applied inside the search).",
     )

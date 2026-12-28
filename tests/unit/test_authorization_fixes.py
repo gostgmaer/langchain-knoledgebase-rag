@@ -4,12 +4,14 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 from starlette.requests import Request
 
 from packages.api import dependencies as deps
 from packages.api.exception_handlers import _is_provider_outage
 from packages.api.middleware.authentication import AuthenticationMiddleware
+from packages.api.routers import models, platform_settings
 from packages.api.routers.feature_flags import _forbid_unless_may_manage, _may_manage
 from packages.auth.service import NoTenantError
 from packages.config.loader import settings
@@ -208,3 +210,48 @@ async def test_no_workspace_is_403_but_health_stays_public(monkeypatch):
 
     assert blocked.status_code == 403
     assert health.status_code == 200
+
+
+# ---- platform-wide configuration ---------------------------------------------------
+PLATFORM_WIDE = [
+    ("GET", "/api/v1/platform-settings"),
+    ("PATCH", "/api/v1/platform-settings"),
+    ("POST", "/api/v1/model-profiles"),
+    ("PATCH", "/api/v1/model-profiles/00000000-0000-0000-0000-0000000000aa"),
+]
+
+
+async def _status(monkeypatch, roles, method, path):
+    """The answer a verified user gets. The body is invalid, so 422 means the guards let them in."""
+    monkeypatch.setattr(settings.api, "auth_required", True)
+
+    async def _rbac_off(_request):
+        return False
+
+    monkeypatch.setattr(deps, "_rbac_enabled", _rbac_off)
+    app = FastAPI()
+    app.include_router(models.router, prefix="/api/v1")
+    app.include_router(platform_settings.router, prefix="/api/v1")
+    app.dependency_overrides[deps.get_current_user] = lambda: _user(roles)
+    app.dependency_overrides[deps.get_scoped_container] = lambda: None
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        return (await client.request(method, path, json=[] if method != "GET" else None)).status_code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "path"), PLATFORM_WIDE)
+@pytest.mark.parametrize("role", ["tenant_admin", "admin"])  # API keys act as "admin"
+async def test_a_tenants_admin_cannot_touch_what_all_tenants_share(monkeypatch, role, method, path):
+    assert await _status(monkeypatch, [role], method, path) == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "path"), PLATFORM_WIDE)
+async def test_a_platform_admin_can(monkeypatch, method, path):
+    assert await _status(monkeypatch, ["super_admin"], method, path) not in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_a_tenant_admin_can_still_read_model_profiles(monkeypatch):
+    assert await _status(monkeypatch, ["tenant_admin"], "GET", "/api/v1/model-profiles") not in (401, 403)

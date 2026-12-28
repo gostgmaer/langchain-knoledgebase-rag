@@ -12,12 +12,12 @@ from packages.infrastructure.repositories.document_version import DocumentVersio
 from packages.infrastructure.repositories.embedding import EmbeddingRepository
 from packages.infrastructure.repositories.entity import EntityRepository
 from packages.infrastructure.repositories.feature_flag import FeatureFlagRepository
-from packages.infrastructure.repositories.platform_setting import PlatformSettingRepository
 from packages.infrastructure.repositories.feedback import FeedbackRepository
 from packages.infrastructure.repositories.knowledge_base import KnowledgeBaseRepository
 from packages.infrastructure.repositories.memory import MemoryRepository
 from packages.infrastructure.repositories.message import MessageRepository
 from packages.infrastructure.repositories.model_profile import ModelProfileRepository
+from packages.infrastructure.repositories.platform_setting import PlatformSettingRepository
 from packages.infrastructure.repositories.prompt import PromptRepository
 from packages.infrastructure.repositories.prompt_version import PromptVersionRepository
 from packages.infrastructure.repositories.relationship import RelationshipRepository

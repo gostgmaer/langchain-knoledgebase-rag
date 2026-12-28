@@ -26,6 +26,10 @@ logger = get_logger(__name__)
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
+    # Also here, not only in main(): under the `arq` CLI, structlog's development renderer would
+    # print every local variable (credentials included) with each exception, and can take minutes.
+    configure_logger(settings.logging.level)
+
     # One long-lived container per worker process, mirroring how
     # packages/api/lifespan.py builds exactly one for the API process.
     # Job functions (packages/worker/jobs.py) pull it back out of `ctx`
@@ -69,7 +73,9 @@ class WorkerSettings:
 
     functions = [
         cleanup_orphaned_scratch_files,
-        ingest_document_job,
+        # A large document can need more than arq's 300s default; stays under the one hour after which
+        # cleanup_stale_upload_jobs_job calls an upload stuck.
+        func(ingest_document_job, timeout=1800),
         cleanup_orphaned_chunks_job,
         expire_stale_conversations_job,
         cleanup_stale_upload_jobs_job,
@@ -94,7 +100,8 @@ class WorkerSettings:
         cron(cleanup_stale_upload_jobs_job, hour={1, 7, 13, 19}, minute=30),
         # Scheduled Re-indexing (docs/mvpRAG.md v1.1) — weekly, Sunday
         # (weekday=6) at 4am, well clear of the daily sweeps above.
-        cron(reindex_stale_documents_job, weekday=6, hour=4, minute=0),
+        # Up to 100 documents one after another, far beyond arq's 300s default timeout.
+        cron(reindex_stale_documents_job, weekday=6, hour=4, minute=0, timeout=3 * 3600),
         # Retention: drop retrieval logs / audit events past their configured window.
         cron(purge_expired_logs_job, hour=5, minute=0),
         # Knowledge sources: queue due scheduled syncs every minute.

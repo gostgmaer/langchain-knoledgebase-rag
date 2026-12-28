@@ -22,6 +22,7 @@ from packages.api.responses import ApiResponse
 from packages.application.services.retention_service import purge_expired
 from packages.domain.enums.document_status import DocumentStatus
 from packages.domain.models.audit_event import AuditEvent
+from packages.domain.models.conversation import Conversation
 from packages.domain.models.document import Document
 from packages.domain.models.message import Message
 from packages.domain.models.message_citation import MessageCitation
@@ -113,7 +114,7 @@ def _ratio(part: int, whole: int) -> float | None:
 async def summary(
     request: Request,
     days: int = Query(default=7, ge=1, le=365),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     session = container.database.session()
@@ -152,18 +153,26 @@ async def summary(
         )
     ).scalar_one()
 
+    # Messages carry no tenant of their own; their conversation does.
+    answers = (
+        Conversation.tenant_id == tenant_id,
+        Message.retrieval_id.is_not(None),
+        Message.created_at >= since,
+    )
     answers_total = (
         await session.execute(
-            select(func.count()).select_from(Message).where(
-                Message.retrieval_id.is_not(None), Message.created_at >= since
-            )
+            select(func.count())
+            .select_from(Message)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .where(*answers)
         )
     ).scalar_one()
     answers_cited = (
         await session.execute(
             select(func.count(func.distinct(MessageCitation.message_id)))
             .join(Message, Message.id == MessageCitation.message_id)
-            .where(Message.retrieval_id.is_not(None), Message.created_at >= since)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .where(*answers)
         )
     ).scalar_one()
 
@@ -238,7 +247,7 @@ async def top_documents(
     request: Request,
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=10, ge=1, le=50),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     session = container.database.session()
@@ -287,7 +296,7 @@ async def audit_events(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     action: str | None = Query(default=None),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     session = container.database.session()
@@ -337,7 +346,7 @@ async def audit_events(
     status_code=status.HTTP_200_OK,
     dependencies=[Depends(require_super_admin()), Depends(require_permission(Permission.OBSERVABILITY_PURGE))],
 )
-async def run_retention_purge(container: ApplicationContainer = Depends(get_scoped_container)):
+async def run_retention_purge(container: ApplicationContainer = Depends(get_scoped_container, scope="function")):
     platform_settings = container.platform_settings.service()
     return ApiResponse(
         message="Retention purge finished.",

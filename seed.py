@@ -1,17 +1,18 @@
 import asyncio
 from uuid import UUID
-from packages.infrastructure.container.application import ApplicationContainer
+
+from packages.domain.enums.agent_status import AgentStatus
+from packages.domain.enums.conversation_status import ConversationStatus
+from packages.domain.enums.model_provider import ModelProvider
 from packages.domain.models.agent import Agent
 from packages.domain.models.conversation import Conversation
 from packages.domain.models.model_profile import ModelProfile
-from packages.domain.enums.conversation_status import ConversationStatus
-from packages.domain.enums.agent_status import AgentStatus
-from packages.domain.enums.model_provider import ModelProvider
+from packages.infrastructure.container.application import ApplicationContainer
+
 
 async def seed_conversation():
     # Initialize container to get DB session
     container = ApplicationContainer()
-    engine = container.database.engine()
     session_factory = container.database.session_factory()
 
     target_conversation_id = UUID("3fa85f64-5717-4562-b3fc-2c963f66afa6")

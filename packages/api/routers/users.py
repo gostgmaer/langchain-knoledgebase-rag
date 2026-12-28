@@ -36,7 +36,7 @@ router = APIRouter(
 )
 async def get_user(
     user_id: UUID,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     access_token: str | None = Depends(get_bearer_token),
 ):
     iam_client = container.iam.client()
@@ -88,7 +88,7 @@ async def get_user(
 async def list_users(
     request: Request,
     limit: int = Query(default=100, ge=1, le=200),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     access_token: str | None = Depends(get_bearer_token),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)

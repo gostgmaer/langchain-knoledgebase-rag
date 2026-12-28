@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 _CODE_FENCE = re.compile(r"^```[a-zA-Z]*\n|\n```$")
 
@@ -44,6 +44,34 @@ def normalize_message_content(content: str | list) -> str:
 
 def strip_code_fence(text: str) -> str:
     return _CODE_FENCE.sub("", text.strip()).strip()
+
+
+def close_open_tool_calls(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """
+    A copy of `messages` where every tool call has a result right after it. A user who writes
+    something new instead of answering an approval request leaves a call without one in the thread's
+    history for good, and providers reject such a history, so the conversation could never be
+    answered again.
+    """
+    closed: list[BaseMessage] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        closed.append(message)
+        index += 1
+        if not isinstance(message, AIMessage) or not message.tool_calls:
+            continue
+        answered = set()
+        while index < len(messages) and isinstance(messages[index], ToolMessage):
+            answered.add(messages[index].tool_call_id)
+            closed.append(messages[index])
+            index += 1
+        closed.extend(
+            ToolMessage(content="Not run: the user did not approve this call.", tool_call_id=call["id"], status="error")
+            for call in message.tool_calls
+            if call["id"] not in answered
+        )
+    return closed
 
 
 def _sanitize_arg_value(value: Any) -> Any:

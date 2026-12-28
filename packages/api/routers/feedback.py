@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
-    conversation_visible_to,
     DEFAULT_USER_ID,
+    conversation_visible_to,
     get_scoped_container,
-    require_uuid_header,
     require_admin,
     require_permission,
+    require_uuid_header,
 )
 from packages.api.permissions import Permission
 from packages.api.responses import ApiResponse
@@ -43,7 +43,7 @@ router = APIRouter(
 async def submit_feedback(
     payload: SubmitFeedbackRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -106,7 +106,7 @@ async def list_feedback(
     rating: FeedbackRating | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
 

@@ -113,7 +113,7 @@ class ConversationService:
 
         conversation.status = ConversationStatus.COMPLETED
 
-        conversation.ended_at = datetime.datetime.utcnow()
+        conversation.ended_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
         conversation = await self._uow.conversations.update(
             conversation,
@@ -137,7 +137,7 @@ class ConversationService:
             raise ResourceNotFoundError(f"Conversation '{conversation_id}' not found.")
 
         conversation.total_messages += 2
-        conversation.last_message_at = datetime.datetime.utcnow()
+        conversation.last_message_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
         await self._uow.conversations.update(
             conversation,

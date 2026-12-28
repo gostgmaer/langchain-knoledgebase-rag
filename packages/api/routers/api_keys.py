@@ -52,7 +52,7 @@ router = APIRouter(
 async def create_api_key(
     payload: CreateApiKeyRequestSchema,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     if current_user is None:
@@ -111,7 +111,7 @@ async def create_api_key(
 )
 async def list_api_keys(
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     api_keys = container.repositories.api_key()
@@ -138,7 +138,7 @@ async def list_api_keys(
 async def revoke_api_key(
     api_key_id: UUID,
     request: Request,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
     current_user: CurrentUser | None = Depends(get_current_user),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)

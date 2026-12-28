@@ -4,7 +4,6 @@ import httpx
 import pytest
 
 from packages.connectors.http import AuthenticationFailed
-from packages.connectors.models import ExternalDocument
 from packages.connectors.sources.confluence import ConfluenceConnector
 from packages.connectors.sources.wikipedia import WikipediaConnector, parse_article_url
 from tests.unit.connectors.helpers import client, collect, context

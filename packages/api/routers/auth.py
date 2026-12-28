@@ -72,7 +72,7 @@ async def me(
 )
 async def refresh(
     payload: RefreshTokenRequestSchema,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     iam_client = container.iam.client()
 

@@ -77,4 +77,9 @@ if [ -n "$ACTIVE" ]; then
     VERSION="$VERSION" docker compose -f "$COMPOSE_FILE" rm -f "$ACTIVE"
 fi
 
+# Nothing above starts these: the new color only depends on postgres, redis and migrate. The worker has to
+# run the same version as the API; the other two are left alone if they are already up to date.
+echo "Updating worker, traefik and backup..."
+VERSION="$VERSION" docker compose -f "$COMPOSE_FILE" up -d worker traefik backup
+
 echo "Deploy complete. $TARGET ($VERSION) is now the only running api replica."

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from uuid import uuid4
 
 import httpx
 
 from packages.connectors.http import ResilientHttpClient
 from packages.connectors.models import DiscoveryContext
-from uuid import uuid4
 
 
 def client(handler: Callable[[httpx.Request], httpx.Response], **kwargs) -> ResilientHttpClient:

@@ -60,7 +60,7 @@ This section had drifted stale (see `docs/BUGS.md` for the full, currently-accur
 
 - **Real Alembic migrations exist** and are live-verified (`docs/BUILD_STATUS.md` "next priorities" #23): two idempotent revisions, driven off the live SQLAlchemy models rather than a frozen DDL list, proven end to end against a genuinely empty database. `packages/api/lifespan.py` still boots via `Base.metadata.create_all()` + `apply_schema_upgrades()` by default (`SCHEMA_INIT_AT_STARTUP=true`) rather than `alembic upgrade head` — that's a deliberate choice for local/single-operator dev convenience, not a gap. See §4 below for the real-migration path a production deploy should actually use.
 - **Rate limiting, CORS, and doc-gating are all real and registered** — `RateLimitMiddleware` and `CORSMiddleware` are both in `packages/api/middleware/__init__.py`'s `register_middlewares()`, and `/docs`/`/redoc`/`/openapi.json` are gated off entirely when `APP_ENV=production` (`packages/api/app.py`). `SecurityHeadersMiddleware` (CSP/X-Frame-Options/etc.) is also registered.
-- **`worker` runs a real `arq` job queue** — `packages/worker/main.py`'s `WorkerSettings` registers real jobs (document ingestion, scratch-file cleanup), sharing the compose stack's Redis. Falls back to in-process ingestion if Redis is unreachable at `api` startup, rather than failing outright.
+- **`worker` runs a real `arq` job queue** — `packages/worker/main.py`'s `WorkerSettings` registers real jobs (document ingestion, scratch-file cleanup), sharing the compose stack's Redis. Falls back to in-process ingestion if Redis is unreachable, rather than failing outright. `api` and `worker` share no volume in production: the worker downloads each uploaded file from the Upload Service, so **the worker needs to reach `UPLOAD_SERVICE_URL` too**.
 - **Multi-replica `api` is safe** — this row used to warn against running more than one replica (in-memory rate limiter/locks with no cross-replica coordination); both genuinely-broken-by-design state stores (`RateLimitMiddleware`, the memory summarize-lock) have since moved to Redis-backed, cross-replica-safe implementations (`docs/BUGS.md` item 2), and §7 below now runs two `api` replicas side by side during every deploy on exactly that strength. Per-replica Prometheus metrics (`MetricsStore`) were re-scoped as correct by design, not a bug — standard Prometheus pattern, a real server aggregates across replicas at query time.
 - **Both resolved this pass** (tracked in full in `docs/BUGS.md`): CI has now run on real GitHub
   infrastructure and caught two real bugs (items 4, 26), and RBAC permission-code enforcement is on
@@ -239,6 +239,9 @@ instead and the old color is left running, untouched — a real rollback on fail
 deploy that might leave things broken. First-ever deploy (neither color running yet) starts
 `api_blue`, same as any other deploy, with no old color to drain afterward.
 
+Once the new color is serving, the script also brings `worker`, `traefik` and `backup` up to date (and
+starts them on the first deploy).
+
 **Not changed**: `worker` stays single-instance with `restart: always`, same as before. It doesn't
 serve HTTP traffic that needs a gap-free cutover the way `api` does — arq job state lives in
 Redis, so a brief worker restart just delays in-flight jobs rather than dropping a live request;
@@ -344,6 +347,9 @@ real admin token — RBAC is genuinely enforcing, not a no-op, and no admin was 
 which cover doing the same steps by hand.
 
 ### What runs when
+
+The `test` and `frontend-test` jobs run on every pull request and push, and nothing is built or deployed
+unless both pass. `dependency-audit` runs too, but only reports.
 
 | Trigger | Backend built/deployed? | Frontend built/deployed? | Release tag pushed? |
 | --- | --- | --- | --- |

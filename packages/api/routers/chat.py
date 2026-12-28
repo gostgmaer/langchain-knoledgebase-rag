@@ -10,16 +10,13 @@ from sqlalchemy.exc import IntegrityError
 
 from packages.api.dependencies import (
     DEFAULT_TENANT_ID,
-    conversation_visible_to,
     DEFAULT_USER_ID,
+    conversation_visible_to,
     get_scoped_container,
     request_scoped_session,
     require_uuid_header,
 )
 from packages.api.responses import ApiResponse
-from packages.shared.access import set_retrieval_filters, set_retrieval_strategy
-from packages.tools.context import fetch_enabled_tools, set_custom_tools, set_enabled_tools
-from packages.tools.webhook import load_custom_tools
 from packages.api.schemas.chat import (
     ChatRequestSchema,
     ChatResponseSchema,
@@ -29,6 +26,7 @@ from packages.api.schemas.chat import (
     PendingToolCallSchema,
 )
 from packages.application.dto.chat import ChatRequest, ChatResponse
+from packages.application.exceptions import ConflictError
 from packages.conversation.bootstrap import (
     ensure_default_agent,
     ensure_default_conversation,
@@ -37,7 +35,10 @@ from packages.conversation.bootstrap import (
 from packages.domain.enums.conversation_status import ConversationStatus
 from packages.domain.models.conversation import Conversation
 from packages.infrastructure.container import ApplicationContainer
+from packages.shared.access import set_retrieval_filters, set_retrieval_strategy
 from packages.shared.logging import get_logger
+from packages.tools.context import fetch_enabled_tools, set_custom_tools, set_enabled_tools
+from packages.tools.webhook import load_custom_tools
 
 logger = get_logger(__name__)
 
@@ -58,6 +59,8 @@ async def chat(
     payload: ChatRequestSchema,
     request: Request,
     background_tasks: BackgroundTasks,
+    # Request scope, unlike every other route: a streamed answer is generated, and saved, while the
+    # response is being sent. ChatService commits its own work before finishing either way.
     container: ApplicationContainer = Depends(get_scoped_container),
 ):
     """
@@ -131,7 +134,9 @@ async def chat(
                 if conversation is None:
                     raise
                 if not conversation_visible_to(conversation, tenant_id, current_user):
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found."
+                    ) from None
         else:
             conversation = await ensure_default_conversation(
                 tenant_id,
@@ -212,7 +217,7 @@ async def resume(
     payload: ChatResumeRequestSchema,
     request: Request,
     background_tasks: BackgroundTasks,
-    container: ApplicationContainer = Depends(get_scoped_container),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
@@ -236,7 +241,10 @@ async def resume(
 
     chat_service = container.chat_service.chat_service()
 
-    response = await chat_service.resume(conversation_id, payload.approved)
+    try:
+        response = await chat_service.resume(conversation_id, payload.approved)
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     if response.pending_approval is None:
         background_tasks.add_task(
