@@ -59,7 +59,8 @@ class CrossEncoderReranker:
     async def warm_up(self) -> None:
         """Load the model ahead of the first question, which would otherwise wait for the download."""
         try:
-            await asyncio.to_thread(self._get_model)
+            # The first prediction is far slower than the next ones, so do that here too.
+            await asyncio.to_thread(lambda: self._get_model().predict([("warm up", "warm up")]))
         except Exception as exc:
             logger.warning("Could not load the reranker model yet; the next question tries again: %s", exc)
 

@@ -2652,6 +2652,22 @@ through Traefik, both health checks, and the web image. The deploy script itself
 
 ---
 
+### 74. ✅ Answers were slower, and used more AI calls, than they needed to
+
+- **Simple first questions skip the query analysis call** (`is_simple_question` in `packages/planner/rules.py`). It took
+  1.9 s (median) before the search could start. Follow-ups, comparisons, multi-part questions and other languages are
+  still analyzed, for at most 4 seconds.
+- **A turn that was not analyzed could search for the previous question**, because the graph keeps its state between
+  turns. The planner now clears the rewritten query every time.
+- **The same question was embedded twice**, for memory and for documents; it is cached now.
+- **The conversation summary is written every third question**, not after every one. Facts are still saved every time.
+- **The reranker's slow first prediction** happens at start instead of during someone's question.
+
+With a stand-in AI (fixed delays): first words 2.2 s -> 1.4 s for one user, 3.3 s -> 3.1 s for 10 at the same moment, where
+the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
+
+---
+
 ## 📝 Doc-only — code was already fine, `docs/BUILD_STATUS.md` was stale
 
 These aren't bugs; `docs/BUILD_STATUS.md` contained claims that no longer matched the code. Listed

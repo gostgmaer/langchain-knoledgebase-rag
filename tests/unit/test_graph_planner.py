@@ -107,7 +107,7 @@ async def test_non_multi_part_response_clears_sub_questions_and_sets_rewrite():
     )
     node = GraphPlanner(query_analyzer=_FakeAnalyzer(result=analysis))
 
-    result = await node(_state("what's the capital of France?"))
+    result = await node(_state("and what's the capital of France?"))
 
     assert result["is_multi_part"] is False
     assert result["sub_questions"] == []
