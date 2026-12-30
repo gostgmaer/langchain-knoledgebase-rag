@@ -220,6 +220,7 @@ All server-side; nothing here is exposed to the browser.
 | `AUTH_GATEWAY_URL` | yes | `http://localhost:3301` | Server-to-server gateway address (may be an internal host in prod) |
 | `AUTH_GATEWAY_PUBLIC_URL` | prod | defaults to `AUTH_GATEWAY_URL` | Browser-reachable gateway origin used for OAuth redirects. **Must be set when `AUTH_GATEWAY_URL` is an internal hostname** |
 | `APP_URL` | no | from the request | Public address of this app, e.g. `https://app.example.com`. Without it, it is taken from `X-Forwarded-Proto` and `Host`, so the proxy must pass both. Must be in IAM's `CORS_ORIGINS` |
+| `TRUSTED_PROXY_COUNT` | behind a proxy | `0` | How many of your own reverse proxies stand in front of this app, usually `1`. The visitor's address is then passed to IAM, so its sign-in limit (5 a minute) counts each visitor instead of everyone together. Leave at `0` if port 3000 can be reached directly: visitors could then fake the address and guess passwords without a limit. |
 
 Cookies are `httpOnly`; `secure` is on automatically when `NODE_ENV=production`, so production must be served over HTTPS.
 

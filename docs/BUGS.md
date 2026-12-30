@@ -2663,6 +2663,9 @@ through Traefik, both health checks, and the web image. The deploy script itself
 - **The conversation summary is written every third question**, not after every one. Facts are still saved every time.
 - **The reranker's slow first prediction** happens at start instead of during someone's question.
 
+- **All users shared one sign-in allowance** of 5 a minute, because IAM only saw the web server's address. Behind a
+  proxy, set `TRUSTED_PROXY_COUNT` and each visitor is counted separately.
+
 With a stand-in AI (fixed delays): first words 2.2 s -> 1.4 s for one user, 3.3 s -> 3.1 s for 10 at the same moment, where
 the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
 

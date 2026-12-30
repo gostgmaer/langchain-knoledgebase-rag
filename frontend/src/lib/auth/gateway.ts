@@ -1,7 +1,9 @@
 import "server-only";
 
 import { decodeJwt } from "jose";
+import { headers } from "next/headers";
 
+import { trustedProxyCount, visitorIp } from "@/lib/auth/visitor-ip";
 import type { Role, Session } from "@/lib/session";
 
 // Server-only client for the auth gateway at
@@ -30,6 +32,13 @@ export interface GatewayTokens {
   refreshExpiresIn?: number;
 }
 
+// IAM limits sign-ins per address. Every call here comes from this server, so without the visitor's
+// own address all users share one allowance (5 sign-ins a minute for everybody together).
+async function visitorHeaders(): Promise<Record<string, string>> {
+  const ip = visitorIp((await headers()).get("x-forwarded-for"));
+  return ip ? { "X-Forwarded-For": ip } : {};
+}
+
 // The gateway's CSRF-origin guard (web-agency-backend-api/app.js) rejects
 // any state-changing request with neither an Origin nor a Referer header.
 // Node's server-side fetch sends neither by default (only browsers do),
@@ -37,11 +46,12 @@ export interface GatewayTokens {
 // the honest value anyway, since we're a trusted BFF acting on behalf of
 // whichever origin the browser actually loaded this app from.
 async function gatewayFetch(path: string, init: RequestInit, origin: string): Promise<GatewayTokens> {
+  const visitor = trustedProxyCount() > 0 ? await visitorHeaders() : {};
   let response: Response;
   try {
     response = await fetch(`${GATEWAY_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", Origin: origin, ...init.headers },
+      headers: { "Content-Type": "application/json", Origin: origin, ...visitor, ...init.headers },
     });
   } catch {
     throw new GatewayError(
@@ -97,6 +107,7 @@ export async function gatewayJson<T = unknown>(
   init: { method?: string; body?: unknown; accessToken?: string },
   origin: string,
 ): Promise<T> {
+  const visitor = trustedProxyCount() > 0 ? await visitorHeaders() : {};
   let response: Response;
   try {
     response = await fetch(`${GATEWAY_URL}${path}`, {
@@ -105,6 +116,7 @@ export async function gatewayJson<T = unknown>(
       headers: {
         "Content-Type": "application/json",
         Origin: origin,
+        ...visitor,
         ...(init.accessToken ? { Authorization: `Bearer ${init.accessToken}` } : {}),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
