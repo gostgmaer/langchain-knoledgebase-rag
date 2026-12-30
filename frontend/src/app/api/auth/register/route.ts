@@ -9,6 +9,7 @@ import {
   sessionFromClaims,
   tokensFromData,
 } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
           ...(inviteToken && { inviteToken }),
         },
       },
-      new URL(request.url).origin,
+      requestOrigin(request),
     );
 
     // Depending on tenant settings IAM either signs the new user straight in

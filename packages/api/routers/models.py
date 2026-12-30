@@ -26,6 +26,7 @@ from packages.config.loader import settings
 from packages.domain.enums.model_status import ModelStatus
 from packages.domain.models.model_profile import ModelProfile
 from packages.infrastructure.container import ApplicationContainer
+from packages.infrastructure.repositories.model_profile import ModelProfileRepository
 
 router = APIRouter(
     prefix="/model-profiles",
@@ -34,6 +35,18 @@ router = APIRouter(
     # tenants, so changing them is for platform administrators only.
     dependencies=[Depends(require_admin())],
 )
+
+
+async def _require_unused_model(
+    model_profiles: ModelProfileRepository, provider: str, model: str, except_id: UUID | None = None
+) -> None:
+    """The database allows one profile per provider and model; say so instead of failing on it."""
+    existing = await model_profiles.get_by_provider_and_model(provider, model)
+    if existing is not None and existing.id != except_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The model profile '{existing.name}' already uses {provider} / {model}.",
+        )
 
 
 @router.post(
@@ -60,6 +73,8 @@ async def create_model_profile(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"A model profile named '{payload.name}' already exists.",
         )
+
+    await _require_unused_model(model_profiles, payload.provider, payload.model)
 
     if payload.is_default:
         await model_profiles.clear_default()
@@ -196,6 +211,14 @@ async def update_model_profile(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"A model profile named '{updates['name']}' already exists.",
             )
+
+    if {"provider", "model"} & updates.keys():
+        await _require_unused_model(
+            model_profiles,
+            updates.get("provider") or model_profile.provider,
+            updates.get("model") or model_profile.model,
+            except_id=model_profile.id,
+        )
 
     if updates.get("is_default"):
         await model_profiles.clear_default()

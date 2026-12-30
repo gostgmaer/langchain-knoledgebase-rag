@@ -116,7 +116,8 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
 function isAllowedPath(pathname: string, slug: string, items: NavItem[]): boolean {
   const clean = pathname.replace(/\/+$/, "");
   if (clean === `/${slug}`) return true;
-  return items.some((item) => clean === item.href || clean.startsWith(`${item.href}/`));
+  // The home page (`/tenant-admin`) is the start of every other path, so it has no sub-pages here.
+  return items.some((item) => item.href !== `/${slug}` && (clean === item.href || clean.startsWith(`${item.href}/`)));
 }
 
 const HOME_BY_ROLE: Record<Role, string> = {

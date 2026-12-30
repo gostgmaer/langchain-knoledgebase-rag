@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -27,6 +28,7 @@ export function UploadDropzone() {
   const [tags, setTags] = useState("");
   const [visibility, setVisibility] = useState<"tenant" | "restricted">("tenant");
   const upload = useUploadDocument();
+  const queryClient = useQueryClient();
   const { data: job } = useUploadJob(jobId, true);
   // Tracks which job we've already toasted for, so the one-shot success/
   // failure notification doesn't refire on every poll once a job reaches
@@ -56,13 +58,15 @@ export function UploadDropzone() {
     if (job.status !== "SUCCEEDED" && job.status !== "FAILED") return;
     if (notifiedJobIdRef.current === jobId) return;
     notifiedJobIdRef.current = jobId;
+    // The document only exists once the job is done, after the list was last loaded.
+    void queryClient.invalidateQueries({ queryKey: ["documents"] });
 
     if (job.status === "SUCCEEDED") {
       toast.success(`"${job.file_name}" ingested successfully.`);
     } else {
       toast.error(`"${job.file_name}" failed: ${job.error ?? "unknown error"}`);
     }
-  }, [job, jobId]);
+  }, [job, jobId, queryClient]);
 
   return (
     <div className="space-y-3">

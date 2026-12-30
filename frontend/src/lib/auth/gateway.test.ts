@@ -37,6 +37,8 @@ describe("gatewayRefresh", () => {
     const second = gatewayRefresh("same-refresh-token", "https://app.example.test");
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The gateway takes the token from this cookie and ignores the body.
+    expect(fetchMock.mock.calls[0][1].headers.Cookie).toBe("ea_refresh_token=same-refresh-token");
 
     resolveFetch(tokenResponse("access-1"));
     const [a, b] = await Promise.all([first, second]);
@@ -61,13 +63,34 @@ describe("gatewayRefresh", () => {
     expect(b.accessToken).toBe("access-b");
   });
 
-  it("issues a fresh gateway call once a prior refresh for the same token has settled", async () => {
+  it("gives a request that still carries the old token the same new tokens", async () => {
+    // IAM revokes the session when a refresh token is used twice.
+    fetchMock.mockResolvedValue(tokenResponse("access-1"));
+
+    await gatewayRefresh("late-token", "https://app.example.test");
+    const late = await gatewayRefresh("late-token", "https://app.example.test");
+
+    expect(late.accessToken).toBe("access-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries again after a failed refresh", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(tokenResponse("access-1"));
+
+    await expect(gatewayRefresh("retry-token", "https://app.example.test")).rejects.toThrow();
+    expect((await gatewayRefresh("retry-token", "https://app.example.test")).accessToken).toBe("access-1");
+  });
+
+  it("forgets the result after a minute", async () => {
+    vi.useFakeTimers();
     fetchMock
       .mockResolvedValueOnce(tokenResponse("access-1"))
       .mockResolvedValueOnce(tokenResponse("access-2"));
 
-    const first = await gatewayRefresh("same-refresh-token", "https://app.example.test");
-    const second = await gatewayRefresh("same-refresh-token", "https://app.example.test");
+    const first = await gatewayRefresh("settled-token", "https://app.example.test");
+    await vi.advanceTimersByTimeAsync(60_000);
+    const second = await gatewayRefresh("settled-token", "https://app.example.test");
+    vi.useRealTimers();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(first.accessToken).toBe("access-1");

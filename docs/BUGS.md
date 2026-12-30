@@ -2614,6 +2614,28 @@ Built both production images and ran them the way `docker-compose.prod.yml` does
 - **`.dockerignore` let `secrets/`, `storage/` (database backups included) and `uploads/` into the image** when
   built on a developer's machine. CI builds were not affected.
 
+### 73. ✅ Driving the whole product through the browser: sign-in, sessions and several screens were broken
+
+Ran the production web image against the real IAM gateway, Upload Service and Gemini, and used it as an owner, a
+tenant admin, a member, a website visitor and a second company.
+
+- **Nobody could sign in from the production image.** The server listens on `0.0.0.0`, so the origin it sent to IAM
+  was `http://0.0.0.0:3000`, which IAM refuses. It now uses `APP_URL`, or the forwarded protocol and host.
+- **Everyone was signed out after 15 minutes**: the refresh token was lost, sent to a path it was not stored for, and
+  put in the body where the gateway does not read it. Signing out also left the IAM session alive.
+- **A finished upload did not appear in the document list** until the page was reloaded.
+- **The first question after a deploy waited for the reranker download** (up to a minute); it now loads in the
+  background at start and is kept in the `hf-cache` volume. AI calls had no time limit; see
+  `LLM_REQUEST_TIMEOUT_SECONDS`.
+- **An answer from a tool listed an unrelated document as its source.** `ChatService` leaves it out now.
+- A second profile for the same model was a 500 (now 409); chat was unusable on a phone; "Dashboard" was always
+  highlighted; a tenant admin got an empty page instead of "no permission" for platform pages; every non-admin page
+  load made two requests that were always refused; the website widget repeated source names.
+
+**Open, in the IAM service (another repository):** someone who registers from an invitation as an *admin* of another
+company also becomes a member of IAM's default tenant (`TENANT`) and is signed in there first. Keep no customer
+documents in the default tenant until that is changed.
+
 **Verified** on the rebuilt image: migrations, upload, retry, re-index, chat with tool approval, routing
 through Traefik, both health checks, and the web image. The deploy script itself was only run against a fake
 `docker` command that records the calls, not a real deploy.

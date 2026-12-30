@@ -162,6 +162,7 @@ The API verifies each request by sending the caller's bearer token to IAM (`GET 
 | `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY` | unset | Provider keys. Set the one for `LLM_PROVIDER`, and for embeddings if that provider differs. |
 | `LLM_TEMPERATURE` | `0.2` | Sampling temperature. |
 | `LLM_MAX_TOKENS` | `8192` | Max tokens generated per answer. |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | `60` | Longest wait for one chat or embedding request to the provider. |
 | `LLM_STREAMING` | `true` | Stream tokens to the client (SSE). |
 | `LLM_TOP_K`, `LLM_TOP_P` | provider default | Optional sampling controls. |
 | `LLM_CIRCUIT_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive provider failures before the breaker opens and calls fail fast. |
@@ -218,6 +219,7 @@ All server-side; nothing here is exposed to the browser.
 | `RAG_API_URL` | yes | `http://127.0.0.1:8088/api/v1` | Target of the `/api/rag` proxy. Replaces the old `NEXT_PUBLIC_API_BASE_URL` (remove it) |
 | `AUTH_GATEWAY_URL` | yes | `http://localhost:3301` | Server-to-server gateway address (may be an internal host in prod) |
 | `AUTH_GATEWAY_PUBLIC_URL` | prod | defaults to `AUTH_GATEWAY_URL` | Browser-reachable gateway origin used for OAuth redirects. **Must be set when `AUTH_GATEWAY_URL` is an internal hostname** |
+| `APP_URL` | no | from the request | Public address of this app, e.g. `https://app.example.com`. Without it, it is taken from `X-Forwarded-Proto` and `Host`, so the proxy must pass both. Must be in IAM's `CORS_ORIGINS` |
 
 Cookies are `httpOnly`; `secure` is on automatically when `NODE_ENV=production`, so production must be served over HTTPS.
 

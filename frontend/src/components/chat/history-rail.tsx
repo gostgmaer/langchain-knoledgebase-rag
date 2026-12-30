@@ -19,17 +19,18 @@ export function HistoryRail({
   onRemove: (id: string) => void;
 }) {
   return (
-    <div className="flex w-64 shrink-0 flex-col border-r border-neutral-200 dark:border-neutral-800">
+    // Above the conversation on a phone, beside it from `md` up.
+    <div className="flex shrink-0 flex-col border-b border-neutral-200 md:w-64 md:border-r md:border-b-0 dark:border-neutral-800">
       <button
         onClick={onNew}
-        className="m-3 flex items-center justify-center gap-2 rounded-md border border-neutral-200 py-2 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
+        className="mb-3 flex md:m-3 items-center justify-center gap-2 rounded-md border border-neutral-200 py-2 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900"
       >
         <MessageSquarePlus className="h-4 w-4" />
         New chat
       </button>
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
+      <div className="max-h-32 overflow-y-auto pb-3 md:max-h-none md:flex-1 md:px-2">
         {entries.length === 0 ? (
-          <p className="p-3 text-xs text-neutral-400">
+          <p className="hidden p-3 text-xs text-neutral-400 md:block">
             Past conversations you start will show up here, so you can come back to them later.
           </p>
         ) : (

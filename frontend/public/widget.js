@@ -141,6 +141,9 @@
           .map(function (c) {
             return c.document_name || c.source_name || "source";
           })
+          .filter(function (name, i, all) {
+            return all.indexOf(name) === i; // several passages often come from one document
+          })
           .join(", ");
       messages.appendChild(cites);
     }

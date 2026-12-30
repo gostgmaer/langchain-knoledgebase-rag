@@ -30,7 +30,7 @@ export function WorkspaceSwitcher() {
   const { session } = useSession();
   const [switching, setSwitching] = useState(false);
 
-  const { data: workspaces = [] } = useQuery({
+  const { data: workspaces = [], isSuccess } = useQuery({
     queryKey: ["my-workspaces", session?.userId],
     queryFn: async () => {
       const res = await fetch("/api/iam/tenants/mine");
@@ -41,15 +41,13 @@ export function WorkspaceSwitcher() {
     staleTime: 60_000,
   });
 
-  // Real per-id name resolution (via IAM's GET /tenants/:id, the only lookup it actually
-  // has — no "list my tenants" endpoint exists), used as the fallback below when the
-  // multi-workspace list above is unavailable (true for everyone today: no real backend
-  // route yet serves /api/iam/tenants/mine) or only has the one tenant a JWT already names.
-  const { data: resolvedCurrent } = useTenant(session?.tenantId);
+  const current = workspaces.find((w) => w.id === session?.tenantId);
+
+  // Fallback for the name when the list above does not have it. Most roles may not read
+  // GET /tenants/:id, so it is not asked for otherwise.
+  const { data: resolvedCurrent } = useTenant(isSuccess && !current ? session?.tenantId : null);
 
   if (!session) return null;
-
-  const current = workspaces.find((w) => w.id === session.tenantId);
 
   // One workspace (or the list is unavailable): just show where you are.
   if (workspaces.length < 2) {

@@ -120,6 +120,10 @@ services:
     environment:
       SCHEMA_INIT_AT_STARTUP: "false"
 
+    # The reranker model (~90MB), downloaded once instead of on every deploy.
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
+
     secrets: *app-secrets
 
     labels:
@@ -166,6 +170,10 @@ services:
     # default (true) the API fails to start.
     environment:
       SCHEMA_INIT_AT_STARTUP: "false"
+
+    # The reranker model (~90MB), downloaded once instead of on every deploy.
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
 
     secrets: *app-secrets
 
@@ -221,6 +229,10 @@ services:
 
     env_file:
       - .env
+
+    # The reranker model (~90MB), downloaded once instead of on every deploy.
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
 
     secrets: *app-secrets
 
@@ -396,4 +408,5 @@ networks:
 volumes:
   postgres-data:
   redis-data:
+  hf-cache:
   backups-data:

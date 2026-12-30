@@ -20,6 +20,7 @@ class GoogleProvider(BaseProvider):
             api_key=api_key,
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
+            timeout=settings.ai.request_timeout_seconds,
             top_p=self.config.top_p,
             top_k=self.config.top_k,
         )

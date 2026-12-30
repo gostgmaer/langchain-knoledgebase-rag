@@ -144,12 +144,22 @@ export function gatewayLogin(email: string, password: string, origin: string): P
   );
 }
 
+// The gateway reads the refresh token from its own cookie, which this server-to-server call has to
+// supply itself; without it, refresh answers 401 and logout leaves the IAM session open. The body
+// carries it too, for a gateway that passes these routes straight on to IAM.
+const refreshCookie = (refreshToken: string) => ({ Cookie: `ea_refresh_token=${refreshToken}` });
+
 // Keyed by the refresh token itself, so concurrent requests that read the same not-yet-rotated
 // cookie (e.g. a page load's GET /api/auth/session racing several GET /api/rag/* calls right as
 // the access token expires) share one in-flight gateway call instead of each firing their own.
 // Without this, a gateway that rotates/invalidates a refresh token on use would let one of those
 // concurrent refreshes succeed and the other(s) fail with a stale-token error, spuriously clearing
 // a session that had just been refreshed correctly moments earlier by a sibling request.
+//
+// A successful result is kept for a short while after it arrives as well: a request that left the
+// browser before the new cookies reached it still carries the old token, and IAM answers a reused
+// refresh token by revoking the whole session.
+const REUSE_WINDOW_MS = 60 * 1000;
 const pendingRefreshes = new Map<string, Promise<GatewayTokens>>();
 
 export function gatewayRefresh(refreshToken: string, origin: string): Promise<GatewayTokens> {
@@ -158,12 +168,14 @@ export function gatewayRefresh(refreshToken: string, origin: string): Promise<Ga
 
   const promise = gatewayFetch(
     "/api/auth/refresh",
-    { method: "POST", body: JSON.stringify({ refreshToken }) },
+    { method: "POST", body: JSON.stringify({ refreshToken }), headers: refreshCookie(refreshToken) },
     origin,
-  ).finally(() => {
-    pendingRefreshes.delete(refreshToken);
-  });
+  );
   pendingRefreshes.set(refreshToken, promise);
+  promise.then(
+    () => setTimeout(() => pendingRefreshes.delete(refreshToken), REUSE_WINDOW_MS),
+    () => pendingRefreshes.delete(refreshToken),
+  );
   return promise;
 }
 
@@ -179,6 +191,7 @@ export async function gatewayLogout(
         "Content-Type": "application/json",
         Origin: origin,
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(refreshToken ? refreshCookie(refreshToken) : {}),
       },
       body: JSON.stringify({ refreshToken }),
     });

@@ -1,3 +1,4 @@
+import re
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -82,6 +83,23 @@ def _extract_turn_tool_activity(
     tool_calls.reverse()
     tool_results.reverse()
     return tool_calls, tool_results
+
+
+
+_KNOWLEDGE_TOOLS = {"search_knowledge_base", "search_document"}
+
+
+def _answer_came_from_tools(answer: str, tool_calls: list[dict[str, Any]]) -> bool:
+    """
+    Retrieval runs before the assistant decides to use a tool and always keeps its best match, so
+    an answer from the calculator or the weather service would list an unrelated document as its
+    source. The answer's own "[n]" markers show when it did use a document as well.
+    """
+    return (
+        bool(tool_calls)
+        and not any(call.get("name") in _KNOWLEDGE_TOOLS for call in tool_calls)
+        and not re.search(r"\[\d+", answer)
+    )
 
 
 class ChatService:
@@ -355,6 +373,8 @@ class ChatService:
         usage = result.get("usage") or {}
 
         tool_calls, tool_results = _extract_turn_tool_activity(result["messages"])
+        if _answer_came_from_tools(final_message.content, tool_calls):
+            citations = []
 
         assistant_message = await self._save_assistant_message(
             conversation,

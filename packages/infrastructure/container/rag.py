@@ -182,9 +182,8 @@ class RAGContainer(
         relationship_repository=repositories.relationship,
     )
 
-    # Lazy, not eager — constructed on first real use so that the
-    # cross-encoder's ~90MB model download doesn't happen at app
-    # startup / dev server boot.
+    # Building this does not load the cross-encoder's ~90MB model: the API does that in the
+    # background once it is up (lifespan.py), and anything else on first use.
     reranker = providers.Singleton(
         CrossEncoderReranker,
     )

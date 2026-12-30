@@ -1,7 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { ACCESS_COOKIE, DISPLAY_NAME_COOKIE, setAuthCookies, setDisplayNameCookie } from "@/lib/auth/cookies";
+import { validAccessToken } from "@/lib/auth/access-token";
+import { DISPLAY_NAME_COOKIE, setAuthCookies, setDisplayNameCookie } from "@/lib/auth/cookies";
 import {
   decodeAccessToken,
   fetchDisplayName,
@@ -10,6 +11,7 @@ import {
   sessionFromClaims,
   tokensFromData,
 } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 /**
  * Switch the signed-in user into another workspace they already belong to. The
@@ -26,13 +28,13 @@ export async function POST(request: Request) {
   }
 
   const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  const accessToken = await validAccessToken(request, cookieStore).catch(() => null);
   if (!accessToken) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
 
   try {
-    const data = await gatewayJson("/api/tenants/switch", { method: "POST", body: { tenantId }, accessToken }, new URL(request.url).origin);
+    const data = await gatewayJson("/api/tenants/switch", { method: "POST", body: { tenantId }, accessToken }, requestOrigin(request));
     const tokens = tokensFromData(data);
     if (!tokens) {
       return NextResponse.json({ error: "The workspace switch did not return a session." }, { status: 502 });

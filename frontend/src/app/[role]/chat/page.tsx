@@ -159,7 +159,7 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col md:flex-row">
       <HistoryRail
         entries={entries}
         activeId={conversationId}
@@ -168,7 +168,7 @@ export default function ChatPage() {
         onRemove={remove}
       />
 
-      <div className="flex flex-1 flex-col pl-6">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-3 md:pt-0 md:pl-6">
         <div className="mb-3">
           <h1 className="text-xl font-semibold tracking-tight">Chat</h1>
           <p className="truncate text-sm text-neutral-500">

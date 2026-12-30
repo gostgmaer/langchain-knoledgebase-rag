@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { gatewayJson } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 type PublicSettings = Record<string, unknown>;
 
@@ -17,7 +18,7 @@ export async function GET(request: Request) {
     const settings = await gatewayJson<PublicSettings>(
       "/api/iam/settings/public",
       {},
-      new URL(request.url).origin,
+      requestOrigin(request),
     );
     const master = settings["auth.social.enabled"] === true;
 

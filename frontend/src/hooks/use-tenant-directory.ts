@@ -33,10 +33,11 @@ function asTenants(value: unknown): DirectoryTenant[] {
  * the Tenants page, Feature Flags' scope picker, and the topbar's cross-tenant switcher. Nobody
  * should ever have to type or read a raw tenant UUID to use this app (docs/BUGS.md item 34).
  */
-export function useTenantDirectory() {
+export function useTenantDirectory(enabled = true) {
   return useQuery({
     queryKey: ["tenant-directory"],
     queryFn: async () => asTenants(await json<unknown>("/api/iam/tenants?page=1&limit=100")),
+    enabled,
     retry: false,
     staleTime: 60_000,
   });

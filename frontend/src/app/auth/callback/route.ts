@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { setAuthCookies } from "@/lib/auth/cookies";
 import { decodeAccessToken } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 /**
  * Landing point for IAM's server-side social-login redirect
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
   const refreshToken = url.searchParams.get("refresh_token");
 
   const fail = (message: string) => {
-    const target = new URL("/", url.origin);
+    const target = new URL("/", requestOrigin(request));
     target.searchParams.set("error", message);
     return NextResponse.redirect(target, 303);
   };
@@ -39,5 +40,5 @@ export async function GET(request: Request) {
 
   // "/" is the login page, which sends an already-signed-in session on to
   // its role home — one place owns that mapping instead of duplicating it.
-  return NextResponse.redirect(new URL("/", url.origin), 303);
+  return NextResponse.redirect(new URL("/", requestOrigin(request)), 303);
 }

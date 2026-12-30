@@ -1,0 +1,25 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+
+import { UploadDropzone } from "./upload-dropzone";
+
+vi.mock("@/hooks/use-api", () => ({
+  useUploadDocument: () => ({ isPending: false, mutateAsync: async () => ({ upload_job_id: "job-1" }) }),
+  useUploadJob: (id: string | null) => ({ data: id ? { status: "SUCCEEDED", file_name: "a.md" } : undefined }),
+}));
+
+it("reloads the document list once the upload has been ingested", async () => {
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <UploadDropzone />
+    </QueryClientProvider>,
+  );
+  expect(invalidate).not.toHaveBeenCalled();
+
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "a.md")] } });
+
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["documents"] }));
+});
