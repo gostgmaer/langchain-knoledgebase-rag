@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 from packages.graph.builder import GraphBuilder
@@ -91,6 +92,18 @@ class GraphManager:
         snapshot = await self.graph.aget_state(config)
 
         return any(task.interrupts for task in snapshot.tasks)
+
+    async def stopped_after_tools(
+        self,
+        thread_id: UUID,
+    ) -> bool:
+        """True if approved tools have run but the answer that uses their results was never written."""
+
+        config = {"configurable": {"thread_id": str(thread_id)}}
+        snapshot = await self.graph.aget_state(config)
+        messages = snapshot.values.get("messages") or []
+
+        return bool(snapshot.next and messages) and isinstance(messages[-1], ToolMessage)
 
     async def recover(
         self,

@@ -2631,6 +2631,16 @@ tenant admin, a member, a website visitor and a second company.
 - A second profile for the same model was a 500 (now 409); chat was unusable on a phone; "Dashboard" was always
   highlighted; a tenant admin got an empty page instead of "no permission" for platform pages; every non-admin page
   load made two requests that were always refused; the website widget repeated source names.
+- **A question with several parts cited the wrong sources.** Each part is researched separately, and its `[n]` was
+  not translated to the answer's combined source list, so a fact from one file pointed at another. `WriterNode`
+  renumbers them now, and the prompts ask for a marker on every statement.
+- **Those questions were also missing from the Retrieval Log and Observability**, and answers that came only from a
+  tool lowered citation coverage. Each part is logged now, and tool-only answers are not counted.
+- **An AI call that stalled after a tool was approved lost the answer**: it was a 500, and clicking "Allow" again was
+  refused. It is now the "provider unavailable" 503, and "Allow" again finishes the answer without running the tool twice.
+- **The API and worker could not start without internet access**: `tiktoken` downloads its encoding file on import. Both
+  images now contain it (`TIKTOKEN_CACHE_DIR`). Checked offline by mounting the file into an existing image; the images
+  themselves have not been rebuilt with this change yet.
 
 **Open, in the IAM service (another repository):** someone who registers from an invitation as an *admin* of another
 company also becomes a member of IAM's default tenant (`TENANT`) and is signed in there first. Keep no customer

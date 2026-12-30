@@ -59,6 +59,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --locked \
     --no-dev
 
+# tiktoken downloads this file on import, so without it in the image a network
+# blip at start stops the API and worker from starting at all.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN for i in 1 2 3 4 5; do \
+      /opt/venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" && exit 0; \
+      sleep 3; \
+    done; exit 1
+
 # ============================================================
 # Stage 2 - Runtime
 # ============================================================
@@ -87,6 +95,9 @@ RUN groupadd -r app && useradd -r -m -g app app \
 # didn't") — confirmed live, that one RUN chown -R line was doubling
 # this image's real size (~2.2GB re-copied for nothing).
 COPY --chown=app:app --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/tiktoken /opt/tiktoken
+
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
 
 ENV PATH="/opt/venv/bin:$PATH"
 

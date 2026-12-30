@@ -7,17 +7,12 @@ from __future__ import annotations
 import asyncio
 import time
 
-import structlog
-
-from packages.application.services.retrieval_log_service import (
-    CandidateRecord,
-    RetrievalLogService,
-    RetrievalRecord,
-)
+from packages.application.services.retrieval_log_service import RetrievalLogService
 from packages.application.services.retrieval_settings_service import (
     RetrievalSettingsService,
     platform_defaults,
 )
+from packages.graph.retrieval_logging import log_retrieval
 from packages.graph.state import GraphState
 from packages.knowledge.manager import KnowledgeManager
 from packages.knowledge.reranking.cross_encoder import (
@@ -27,7 +22,7 @@ from packages.knowledge.reranking.cross_encoder import (
 from packages.knowledge.schemas import Citation
 from packages.knowledge.schemas import SearchResult as FlatSearchResult
 from packages.knowledge.vectorstores.schema import SearchFilter, SearchOptions
-from packages.shared.access import current_retrieval_strategy, retrieval_filters
+from packages.shared.access import retrieval_filters
 
 # Candidate pool fetched per sub-query, before merge + rerank narrows
 # down to settings.rag.max_results.
@@ -125,7 +120,9 @@ class RetrieveNode:
             reranked = sorted(candidates, key=lambda r: r.score, reverse=True)[:top_k]
         rerank_done = time.perf_counter()
 
-        retrieval_id = await self._log_retrieval(
+        retrieval_id = await log_retrieval(
+            self._retrieval_log,
+            self._reranker,
             state,
             primary_query=primary_query,
             query_count=len(queries),
@@ -163,64 +160,3 @@ class RetrieveNode:
         ]
 
         return state
-
-    async def _log_retrieval(
-        self,
-        state: GraphState,
-        *,
-        primary_query: str,
-        query_count: int,
-        candidates: list,
-        reranked: list,
-        top_k: int,
-        config,
-        search_ms: int,
-        rerank_ms: int,
-        total_ms: int,
-    ):
-        """Records this retrieval (ids and scores only). Returns its retrieval id, or None when logging is off."""
-        if self._retrieval_log is None:
-            return None
-
-        context = structlog.contextvars.get_contextvars()
-        by_rerank = {r.chunk.id: (rank, r.score) for rank, r in enumerate(reranked, start=1)}
-        ordered = sorted(candidates, key=lambda r: r.score, reverse=True)
-
-        record = RetrievalRecord(
-            tenant_id=state["tenant_id"],
-            user_id=state.get("user_id"),
-            conversation_id=state.get("conversation_id"),
-            model_profile_id=state.get("model_profile_id"),
-            trace_id=context.get("trace_id"),
-            request_id=context.get("request_id"),
-            query=primary_query,
-            sub_query_count=query_count,
-            strategy=current_retrieval_strategy(),
-            top_k=top_k,
-            min_relevance_score=config.min_relevance_score if config.reranking_enabled else None,
-            reranking_enabled=config.reranking_enabled,
-            reranker_model=getattr(self._reranker, "_model_name", None) if config.reranking_enabled else None,
-            search_latency_ms=search_ms,
-            rerank_latency_ms=rerank_ms,
-            latency_ms=total_ms,
-            filters={"tenant_scoped": True},
-            candidates=[
-                CandidateRecord(
-                    chunk_id=r.chunk.id,
-                    document_id=r.chunk.document_id,
-                    chunk_index=r.chunk.chunk_index,
-                    retrieval_rank=position,
-                    retrieval_score=float(r.score),
-                    vector_score=r.vector_score,
-                    keyword_score=r.keyword_score,
-                    reranker_score=(
-                        by_rerank[r.chunk.id][1] if config.reranking_enabled and r.chunk.id in by_rerank else None
-                    ),
-                    final_rank=by_rerank[r.chunk.id][0] if r.chunk.id in by_rerank else None,
-                    selected=r.chunk.id in by_rerank,
-                )
-                for position, r in enumerate(ordered, start=1)
-            ],
-        )
-        await self._retrieval_log.record(record)
-        return record.retrieval_id

@@ -176,7 +176,10 @@ class ChatService:
 
             # Resuming a thread that isn't paused just replays its last state, which would be
             # saved as a second copy of the previous answer (a double-clicked "Approve").
-            if not await self._graph.has_pending_interrupt(conversation_id):
+            waiting = await self._graph.has_pending_interrupt(conversation_id)
+            # The tool ran but the AI call after it failed: "Approve" again finishes that answer
+            # instead of losing it, without running the tool twice.
+            if not waiting and not (approved and await self._can_finish_after_tools(conversation_id)):
                 raise ConflictError("This conversation has no tool call waiting for approval.")
 
             # Same reasoning as chat()'s own committed mark — durably
@@ -187,10 +190,10 @@ class ChatService:
             processing_id = conversation_id
 
             started = time.perf_counter()
-            result = await self._graph.resume(
-                conversation_id,
-                {"approved": approved},
-            )
+            if waiting:
+                result = await self._graph.resume(conversation_id, {"approved": approved})
+            else:
+                result = await self._graph.recover(conversation_id)
             latency_ms = int((time.perf_counter() - started) * 1000)
 
             return await self._finalize_or_pause(conversation, None, result, latency_ms)
@@ -248,6 +251,13 @@ class ChatService:
             # sent to the LLM forever.
             await self._abandon_turn(conversation_id, older_than=_GIVE_UP_RECOVERY_AFTER)
             raise
+
+    async def _can_finish_after_tools(self, conversation_id: UUID) -> bool:
+        entity = await self._uow.conversations.get(conversation_id)
+        # Still marked: another request is writing this answer right now.
+        if entity is None or entity.processing_started_at is not None:
+            return False
+        return await self._graph.stopped_after_tools(conversation_id)
 
     async def _abandon_turn(
         self,
@@ -375,6 +385,8 @@ class ChatService:
         tool_calls, tool_results = _extract_turn_tool_activity(result["messages"])
         if _answer_came_from_tools(final_message.content, tool_calls):
             citations = []
+            # Not counted as an answer from the documents either (Observability's citation coverage).
+            retrieval_id = None
 
         assistant_message = await self._save_assistant_message(
             conversation,
