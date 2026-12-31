@@ -106,3 +106,17 @@ async def test_empty_results_short_circuit_without_touching_the_model(
 
     assert ranked == []
     assert len(fake_cross_encoder_module.calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_warm_up_loads_the_model_before_the_first_question(fake_cross_encoder_module):
+    reranker = CrossEncoderReranker()
+    await reranker.warm_up()
+    assert reranker._model is not None
+
+
+@pytest.mark.asyncio
+async def test_warm_up_survives_a_failed_download(monkeypatch: pytest.MonkeyPatch):
+    reranker = CrossEncoderReranker()
+    monkeypatch.setattr(reranker, "_get_model", MagicMock(side_effect=OSError("offline")))
+    await reranker.warm_up()

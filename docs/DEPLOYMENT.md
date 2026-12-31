@@ -422,6 +422,13 @@ VERSION=1a2b3c4 scripts/deploy_blue_green.sh                              # back
 VERSION=1a2b3c4 docker compose -f docker-compose.prod.yml up -d frontend  # frontend
 ```
 
+### Visitor addresses behind Traefik
+
+The API takes each visitor's address from Traefik (`FORWARDED_ALLOW_IPS` in `docker-compose.prod.yml`, private ranges by
+default), so the website chat's limit counts each visitor. If you put another proxy or a CDN in front of Traefik, also set
+Traefik's `--entrypoints.web.forwardedHeaders.trustedIPs` to that proxy's address. Otherwise Traefik drops the real
+address and all visitors share one limit again.
+
 ### GHCR package visibility
 
 GHCR packages default to **private**. The first push creates `ai-platform` and

@@ -16,6 +16,10 @@ good.
 Before any tool runs, the chat shows its name and the exact input it would get, and waits for
 **Allow** or **Don't allow**.
 
+If a **POST** tool fails after the request was sent, it is not sent again, because the first attempt
+may have worked (an order may already exist). A **GET** tool is retried. When a tool's address
+redirects to another website, the headers you set are not sent there.
+
 A custom tool missing its URL shows a warning in the list instead of silently doing nothing.
 
 ![Tools list, built-in and custom](/docs/images/tools-list.png)

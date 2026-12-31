@@ -2614,9 +2614,78 @@ Built both production images and ran them the way `docker-compose.prod.yml` does
 - **`.dockerignore` let `secrets/`, `storage/` (database backups included) and `uploads/` into the image** when
   built on a developer's machine. CI builds were not affected.
 
+### 73. ✅ Driving the whole product through the browser: sign-in, sessions and several screens were broken
+
+Ran the production web image against the real IAM gateway, Upload Service and Gemini, and used it as an owner, a
+tenant admin, a member, a website visitor and a second company.
+
+- **Nobody could sign in from the production image.** The server listens on `0.0.0.0`, so the origin it sent to IAM
+  was `http://0.0.0.0:3000`, which IAM refuses. It now uses `APP_URL`, or the forwarded protocol and host.
+- **Everyone was signed out after 15 minutes**: the refresh token was lost, sent to a path it was not stored for, and
+  put in the body where the gateway does not read it. Signing out also left the IAM session alive.
+- **A finished upload did not appear in the document list** until the page was reloaded.
+- **The first question after a deploy waited for the reranker download** (up to a minute); it now loads in the
+  background at start and is kept in the `hf-cache` volume. AI calls had no time limit; see
+  `LLM_REQUEST_TIMEOUT_SECONDS`.
+- **An answer from a tool listed an unrelated document as its source.** `ChatService` leaves it out now.
+- A second profile for the same model was a 500 (now 409); chat was unusable on a phone; "Dashboard" was always
+  highlighted; a tenant admin got an empty page instead of "no permission" for platform pages; every non-admin page
+  load made two requests that were always refused; the website widget repeated source names.
+- **A question with several parts cited the wrong sources.** Each part is researched separately, and its `[n]` was
+  not translated to the answer's combined source list, so a fact from one file pointed at another. `WriterNode`
+  renumbers them now, and the prompts ask for a marker on every statement.
+- **Those questions were also missing from the Retrieval Log and Observability**, and answers that came only from a
+  tool lowered citation coverage. Each part is logged now, and tool-only answers are not counted.
+- **An AI call that stalled after a tool was approved lost the answer**: it was a 500, and clicking "Allow" again was
+  refused. It is now the "provider unavailable" 503, and "Allow" again finishes the answer without running the tool twice.
+- **The API and worker could not start without internet access**: `tiktoken` downloads its encoding file on import. Both
+  images now contain it (`TIKTOKEN_CACHE_DIR`). Checked offline by mounting the file into an existing image; the images
+  themselves have not been rebuilt with this change yet.
+
+**Open, in the IAM service (another repository):** someone who registers from an invitation as an *admin* of another
+company also becomes a member of IAM's default tenant (`TENANT`) and is signed in there first. Keep no customer
+documents in the default tenant until that is changed.
+
 **Verified** on the rebuilt image: migrations, upload, retry, re-index, chat with tool approval, routing
 through Traefik, both health checks, and the web image. The deploy script itself was only run against a fake
 `docker` command that records the calls, not a real deploy.
+
+---
+
+### 74. ✅ Answers were slower, and used more AI calls, than they needed to
+
+- **Simple first questions skip the query analysis call** (`is_simple_question` in `packages/planner/rules.py`). It took
+  1.9 s (median) before the search could start. Follow-ups, comparisons, multi-part questions and other languages are
+  still analyzed, for at most 4 seconds.
+- **A turn that was not analyzed could search for the previous question**, because the graph keeps its state between
+  turns. The planner now clears the rewritten query every time.
+- **The same question was embedded twice**, for memory and for documents; it is cached now.
+- **The conversation summary is written every third question**, not after every one. Facts are still saved every time.
+- **The reranker's slow first prediction** happens at start instead of during someone's question.
+
+- **All users shared one sign-in allowance** of 5 a minute, because IAM only saw the web server's address. Behind a
+  proxy, set `TRUSTED_PROXY_COUNT` and each visitor is counted separately.
+
+With a stand-in AI (fixed delays): first words 2.2 s -> 1.4 s for one user, 3.3 s -> 3.1 s for 10 at the same moment, where
+the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
+
+### 75. ✅ The website chat could use internal documents, and custom tools could leak keys or repeat an action
+
+- **The website chat searched every document that was not "restricted"**, so a stranger could be answered from an internal
+  handbook. Documents now have a third access level, `public`, and the widget searches nothing else (`public_only` in
+  `packages/shared/access.py`). Only administrators can choose it. **Existing widgets find no documents until some are
+  marked public.** With `VECTOR_STORE_BACKEND=chroma`, which does not store access levels, the widget finds nothing.
+- **The widget used the visitor id from the browser as a user id**, so a member's own id would have opened that member's
+  memories and conversation. It is now turned into a separate id per agent; existing visitors start a new conversation.
+- **All visitors shared 20 messages a minute**, because the API only saw Traefik's address. It now sees each visitor's.
+  Since that shared limit also bounded the cost, each widget has a daily limit (Platform Settings, 1,000 by default).
+- **A redirect to another site was sent the tool's own headers and login.** Only harmless headers are sent now.
+- **A custom tool's POST was sent again after a timeout**, up to 4 times. It is now only retried when the server cannot
+  have acted on it.
+- **Other sites could show the web app in a frame.** `frontend/next.config.ts` now sends the usual security headers.
+
+Still open: with `VECTOR_STORE_BACKEND=chroma`, `restricted` documents are not withheld from members either. The default
+(`pgvector`) enforces it.
 
 ---
 

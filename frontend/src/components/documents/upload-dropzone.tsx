@@ -1,12 +1,14 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Select } from "@/components/ui/select";
 import { useUploadDocument, useUploadJob } from "@/hooks/use-api";
-import type { ChunkingStrategy } from "@/lib/api/types";
+import type { ChunkingStrategy, DocumentVisibility } from "@/lib/api/types";
+import { useSession } from "@/lib/session";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +20,8 @@ const CHUNKING_STRATEGIES: { value: ChunkingStrategy; label: string; description
 ];
 
 export function UploadDropzone() {
+  const { session } = useSession();
+  const mayPublish = session?.role === "admin" || session?.role === "tenant_admin";
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -25,8 +29,9 @@ export function UploadDropzone() {
   const [documentType, setDocumentType] = useState("");
   const [category, setCategory] = useState("");
   const [tags, setTags] = useState("");
-  const [visibility, setVisibility] = useState<"tenant" | "restricted">("tenant");
+  const [visibility, setVisibility] = useState<DocumentVisibility>("tenant");
   const upload = useUploadDocument();
+  const queryClient = useQueryClient();
   const { data: job } = useUploadJob(jobId, true);
   // Tracks which job we've already toasted for, so the one-shot success/
   // failure notification doesn't refire on every poll once a job reaches
@@ -56,13 +61,15 @@ export function UploadDropzone() {
     if (job.status !== "SUCCEEDED" && job.status !== "FAILED") return;
     if (notifiedJobIdRef.current === jobId) return;
     notifiedJobIdRef.current = jobId;
+    // The document only exists once the job is done, after the list was last loaded.
+    void queryClient.invalidateQueries({ queryKey: ["documents"] });
 
     if (job.status === "SUCCEEDED") {
       toast.success(`"${job.file_name}" ingested successfully.`);
     } else {
       toast.error(`"${job.file_name}" failed: ${job.error ?? "unknown error"}`);
     }
-  }, [job, jobId]);
+  }, [job, jobId, queryClient]);
 
   return (
     <div className="space-y-3">
@@ -141,8 +148,9 @@ export function UploadDropzone() {
           id="doc-visibility"
           className="h-8 w-44 text-xs"
           value={visibility}
-          onChange={(e) => setVisibility(e.target.value as "tenant" | "restricted")}
+          onChange={(e) => setVisibility(e.target.value as DocumentVisibility)}
         >
+          {mayPublish && <option value="public">Public (website chat)</option>}
           <option value="tenant">All members</option>
           <option value="restricted">Administrators only</option>
         </Select>

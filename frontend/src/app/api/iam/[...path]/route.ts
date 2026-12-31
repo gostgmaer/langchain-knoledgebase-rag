@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { ACCESS_COOKIE } from "@/lib/auth/cookies";
+import { validAccessToken } from "@/lib/auth/access-token";
 import { GatewayError, gatewayJson } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 /**
  * Narrow, cookie-authenticated passthrough to the IAM gateway for the team /
@@ -47,8 +48,12 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
     return NextResponse.json({ error: "Not found." }, { status: 404 });
   }
 
-  const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  let accessToken: string | null;
+  try {
+    accessToken = await validAccessToken(request, await cookies());
+  } catch {
+    return NextResponse.json({ error: "Could not reach the sign-in service. Please try again." }, { status: 503 });
+  }
   if (!accessToken) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
@@ -60,7 +65,7 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
     const data = await gatewayJson(
       `/api/${joined}${url.search}`,
       { method: request.method, body, accessToken },
-      url.origin,
+      requestOrigin(request),
     );
     return NextResponse.json({ data });
   } catch (error) {

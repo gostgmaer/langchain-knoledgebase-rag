@@ -21,6 +21,8 @@ class AISettings(BaseSettings):
     default_provider: str = Field(default="google", alias="LLM_PROVIDER")
     default_temperature: float = Field(default=0.2, alias="LLM_TEMPERATURE")
     max_tokens: int = Field(default=8192, alias="LLM_MAX_TOKENS")
+    # The providers' own default is no limit at all, or ten minutes.
+    request_timeout_seconds: float = Field(default=60.0, gt=0, alias="LLM_REQUEST_TIMEOUT_SECONDS")
     streaming: bool = Field(default=True, alias="LLM_STREAMING")
     top_p: float = Field(default=0.95, alias="LLM_TOP_P")
     top_k: int = Field(default=5, alias="LLM_TOP_K")

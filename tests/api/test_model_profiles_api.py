@@ -60,3 +60,20 @@ async def test_create_rejects_missing_required_field(client):
     del body["context_window"]
     response = await client.post("/api/v1/model-profiles", json=body)
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_already_has_a_profile_returns_409(client):
+    model = f"model-{uuid4()}"
+    first = await client.post("/api/v1/model-profiles", json=_payload(provider="GOOGLE", model=model))
+    assert first.status_code == 201
+
+    same = await client.post("/api/v1/model-profiles", json=_payload(provider="google", model=model))
+    assert same.status_code == 409
+    assert first.json()["data"]["name"] in same.json()["message"]
+
+    other = (await client.post("/api/v1/model-profiles", json=_payload(model=f"{model}-2"))).json()["data"]
+    clash = await client.patch(f"/api/v1/model-profiles/{other['id']}", json={"model": model})
+    assert clash.status_code == 409
+    unchanged = await client.patch(f"/api/v1/model-profiles/{other['id']}", json={"model": f"{model}-2"})
+    assert unchanged.status_code == 200

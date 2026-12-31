@@ -21,6 +21,7 @@ class WidgetChatRequestSchema(BaseModel):
     A message from an anonymous website visitor. `visitor_id` is generated and persisted by the
     widget's own JS (localStorage), not by this app — sending the same one back is what makes a
     visitor's conversation continue across page loads instead of starting over every message.
+    Never used as a user id as it stands: anyone can send any value here.
     """
 
     model_config = ConfigDict(extra="forbid")

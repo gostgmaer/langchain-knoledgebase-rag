@@ -79,7 +79,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     fetch("/api/auth/session")
       .then((res) => res.json())
       .then((data) => {
-        if (!cancelled) setSession(data.user);
+        if (!cancelled) setSession(data.user ?? null);
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -97,7 +97,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     const interval = setInterval(() => {
       fetch("/api/auth/session")
-        .then((res) => res.json())
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("session check failed"))))
         .then((data) => setSession(data.user))
         .catch(() => {
           // A transient network hiccup shouldn't log the user out — only

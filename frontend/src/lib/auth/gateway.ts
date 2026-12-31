@@ -1,7 +1,9 @@
 import "server-only";
 
 import { decodeJwt } from "jose";
+import { headers } from "next/headers";
 
+import { trustedProxyCount, visitorIp } from "@/lib/auth/visitor-ip";
 import type { Role, Session } from "@/lib/session";
 
 // Server-only client for the auth gateway at
@@ -30,6 +32,13 @@ export interface GatewayTokens {
   refreshExpiresIn?: number;
 }
 
+// IAM limits sign-ins per address. Every call here comes from this server, so without the visitor's
+// own address all users share one allowance (5 sign-ins a minute for everybody together).
+async function visitorHeaders(): Promise<Record<string, string>> {
+  const ip = visitorIp((await headers()).get("x-forwarded-for"));
+  return ip ? { "X-Forwarded-For": ip } : {};
+}
+
 // The gateway's CSRF-origin guard (web-agency-backend-api/app.js) rejects
 // any state-changing request with neither an Origin nor a Referer header.
 // Node's server-side fetch sends neither by default (only browsers do),
@@ -37,11 +46,12 @@ export interface GatewayTokens {
 // the honest value anyway, since we're a trusted BFF acting on behalf of
 // whichever origin the browser actually loaded this app from.
 async function gatewayFetch(path: string, init: RequestInit, origin: string): Promise<GatewayTokens> {
+  const visitor = trustedProxyCount() > 0 ? await visitorHeaders() : {};
   let response: Response;
   try {
     response = await fetch(`${GATEWAY_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", Origin: origin, ...init.headers },
+      headers: { "Content-Type": "application/json", Origin: origin, ...visitor, ...init.headers },
     });
   } catch {
     throw new GatewayError(
@@ -97,6 +107,7 @@ export async function gatewayJson<T = unknown>(
   init: { method?: string; body?: unknown; accessToken?: string },
   origin: string,
 ): Promise<T> {
+  const visitor = trustedProxyCount() > 0 ? await visitorHeaders() : {};
   let response: Response;
   try {
     response = await fetch(`${GATEWAY_URL}${path}`, {
@@ -105,6 +116,7 @@ export async function gatewayJson<T = unknown>(
       headers: {
         "Content-Type": "application/json",
         Origin: origin,
+        ...visitor,
         ...(init.accessToken ? { Authorization: `Bearer ${init.accessToken}` } : {}),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -144,12 +156,22 @@ export function gatewayLogin(email: string, password: string, origin: string): P
   );
 }
 
+// The gateway reads the refresh token from its own cookie, which this server-to-server call has to
+// supply itself; without it, refresh answers 401 and logout leaves the IAM session open. The body
+// carries it too, for a gateway that passes these routes straight on to IAM.
+const refreshCookie = (refreshToken: string) => ({ Cookie: `ea_refresh_token=${refreshToken}` });
+
 // Keyed by the refresh token itself, so concurrent requests that read the same not-yet-rotated
 // cookie (e.g. a page load's GET /api/auth/session racing several GET /api/rag/* calls right as
 // the access token expires) share one in-flight gateway call instead of each firing their own.
 // Without this, a gateway that rotates/invalidates a refresh token on use would let one of those
 // concurrent refreshes succeed and the other(s) fail with a stale-token error, spuriously clearing
 // a session that had just been refreshed correctly moments earlier by a sibling request.
+//
+// A successful result is kept for a short while after it arrives as well: a request that left the
+// browser before the new cookies reached it still carries the old token, and IAM answers a reused
+// refresh token by revoking the whole session.
+const REUSE_WINDOW_MS = 60 * 1000;
 const pendingRefreshes = new Map<string, Promise<GatewayTokens>>();
 
 export function gatewayRefresh(refreshToken: string, origin: string): Promise<GatewayTokens> {
@@ -158,12 +180,14 @@ export function gatewayRefresh(refreshToken: string, origin: string): Promise<Ga
 
   const promise = gatewayFetch(
     "/api/auth/refresh",
-    { method: "POST", body: JSON.stringify({ refreshToken }) },
+    { method: "POST", body: JSON.stringify({ refreshToken }), headers: refreshCookie(refreshToken) },
     origin,
-  ).finally(() => {
-    pendingRefreshes.delete(refreshToken);
-  });
+  );
   pendingRefreshes.set(refreshToken, promise);
+  promise.then(
+    () => setTimeout(() => pendingRefreshes.delete(refreshToken), REUSE_WINDOW_MS),
+    () => pendingRefreshes.delete(refreshToken),
+  );
   return promise;
 }
 
@@ -179,6 +203,7 @@ export async function gatewayLogout(
         "Content-Type": "application/json",
         Origin: origin,
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(refreshToken ? refreshCookie(refreshToken) : {}),
       },
       body: JSON.stringify({ refreshToken }),
     });

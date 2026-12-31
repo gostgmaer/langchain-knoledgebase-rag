@@ -50,7 +50,7 @@ export function PermissionsTab({ source }: { source: KnowledgeSource }) {
             Mode: <Badge variant="secondary">{p.permission_mode === "sync_external" ? "follow the source's permissions" : "use the default below"}</Badge>
             {!p.supports_external_permissions && <span className="ml-2 text-xs text-neutral-500">(this connector does not read permissions)</span>}
           </p>
-          <p>Default visibility: <Badge variant="outline">{p.default_visibility === "restricted" ? `administrators${p.default_allowed_roles.length ? ` + ${p.default_allowed_roles.join(", ")}` : ""}` : "all members"}</Badge></p>
+          <p>Default visibility: <Badge variant="outline">{p.default_visibility === "restricted" ? `administrators${p.default_allowed_roles.length ? ` + ${p.default_allowed_roles.join(", ")}` : ""}` : p.default_visibility === "public" ? "public (members and website chat visitors)" : "all members"}</Badge></p>
           <p className="text-xs text-neutral-500">{p.restricted_documents} document(s) from this source are restricted. Change the mode or default on the Configuration tab.</p>
         </CardContent>
       </Card>

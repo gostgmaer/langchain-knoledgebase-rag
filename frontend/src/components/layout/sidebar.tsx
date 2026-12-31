@@ -101,7 +101,8 @@ export function Sidebar({
                 </p>
               )}
               {group.items.map(({ href, label, icon: Icon }) => {
-                const active = pathname === href || pathname.startsWith(`${href}/`);
+                // Every page's path starts with the home path, so that one only matches exactly.
+                const active = pathname === href || (href !== homeHref && pathname.startsWith(`${href}/`));
                 return (
                   <Link
                     key={href}

@@ -72,3 +72,17 @@ def test_a_connector_circuit_is_not_mistaken_for_an_ai_provider_outage():
     from packages.connectors.http import HostCircuitOpen
 
     assert _is_provider_outage(HostCircuitOpen("paused")) is False
+
+
+def _timeout_raised_in(module: str) -> TimeoutError:
+    scope = {"__name__": module}
+    exec("def call():\n    raise TimeoutError", scope)
+    try:
+        scope["call"]()
+    except TimeoutError as exc:
+        return exc
+
+
+def test_a_stalled_provider_call_is_an_outage_but_our_own_timeout_is_not():
+    assert _client(_timeout_raised_in("google.genai._api_client")).get("/boom").status_code == 503
+    assert _client(_timeout_raised_in("packages.infrastructure.cache")).get("/boom").status_code == 500

@@ -183,3 +183,34 @@ async def test_a_streaming_turn_pushes_tokens_instead_of_discarding_the_answer(m
     token_events = [event for event in pushed if event["type"] == "token"]
     assert [event["content"] for event in token_events] == ["A says X is fast; ", "B says X is reliable."]
     assert any(event["type"] == "citations" and len(event["citations"]) == 2 for event in pushed)
+
+
+@pytest.mark.asyncio
+async def test_each_findings_markers_point_at_its_own_source_in_the_answers_list():
+    """Every finding numbers its passages from [1]; the second finding's [1] was shown as the first one's source."""
+
+    shared = Citation(document_id=uuid4(), chunk_id=uuid4(), chunk_index=0, score=0.5)
+    guide = Citation(document_id=uuid4(), chunk_id=uuid4(), chunk_index=1, score=0.9)
+    handbook = Citation(document_id=uuid4(), chunk_id=uuid4(), chunk_index=0, score=0.9)
+    chat_service = _FakeLLMChatService(LLMChatResponse(message=AIMessage(content="synthesized")))
+    state = _state()
+    state["research_findings"] = [
+        ResearchFinding(sub_question="Warranty?", finding="Seven years [2].", citations=[shared, guide]),
+        ResearchFinding(sub_question="Leave?", finding="22 weeks [1, 2]. Made up [9].", citations=[handbook, shared]),
+    ]
+
+    result = await WriterNode(chat_service, _prompt_builder())(state)
+
+    assert [c.chunk_id for c in result["citations"]] == [shared.chunk_id, guide.chunk_id, handbook.chunk_id]
+    prompt = chat_service.received_requests[0].messages[0].content
+    assert "Seven years [2]." in prompt
+    assert "22 weeks [1, 3]. Made up ." in prompt
+    assert "source id=" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_duplicate_does_not_shift_the_numbers_of_later_sources():
+    prompt = await _prompt_builder().build(
+        system_prompt="s", memories=[], context=["same", "same", "other"], messages=[HumanMessage(content="q")]
+    )
+    assert '<source id="3">\nother' in prompt[0].content

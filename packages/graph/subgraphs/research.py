@@ -20,6 +20,7 @@ whole conversation turn.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from uuid import UUID
 
@@ -28,10 +29,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from typing_extensions import TypedDict
 
+from packages.application.services.retrieval_log_service import RetrievalLogService
 from packages.application.services.retrieval_settings_service import (
     RetrievalSettingsService,
     platform_defaults,
 )
+from packages.graph.retrieval_logging import log_retrieval
 from packages.infrastructure.ai.manager import LLMManager
 from packages.knowledge.manager import KnowledgeManager
 from packages.knowledge.reranking.cross_encoder import (
@@ -51,7 +54,10 @@ class ResearchState(TypedDict, total=False):
     sub_question: str
     tenant_id: UUID
     model_profile_id: UUID
+    user_id: UUID | None
+    conversation_id: UUID | None
 
+    retrieval_id: UUID | None
     context: list[str]
     citations: list[Citation]
     finding: str
@@ -66,14 +72,17 @@ class ResearchRetrieveNode:
         self,
         knowledge_manager: KnowledgeManager,
         reranker: CrossEncoderReranker,
+        retrieval_log: RetrievalLogService | None = None,
         retrieval_settings: RetrievalSettingsService | None = None,
     ) -> None:
         self._knowledge = knowledge_manager
         self._reranker = reranker
+        self._retrieval_log = retrieval_log
         self._retrieval_settings = retrieval_settings
 
     async def __call__(self, state: ResearchState) -> ResearchState:
 
+        started = time.perf_counter()
         query = state["sub_question"]
 
         config = (
@@ -93,6 +102,7 @@ class ResearchRetrieveNode:
             filters=filters,
             options=SearchOptions(limit=10),
         )
+        search_done = time.perf_counter()
 
         top_k = config.max_results
         if config.reranking_enabled:
@@ -100,6 +110,22 @@ class ResearchRetrieveNode:
             reranked = apply_relevance_floor(reranked, config.min_relevance_score)
         else:
             reranked = sorted(results, key=lambda r: r.score, reverse=True)[:top_k]
+        rerank_done = time.perf_counter()
+
+        state["retrieval_id"] = await log_retrieval(
+            self._retrieval_log,
+            self._reranker,
+            state,
+            primary_query=query,
+            query_count=1,
+            candidates=results,
+            reranked=reranked,
+            top_k=top_k,
+            config=config,
+            search_ms=int((search_done - started) * 1000),
+            rerank_ms=int((rerank_done - search_done) * 1000),
+            total_ms=int((rerank_done - started) * 1000),
+        )
 
         state["context"] = [result.chunk.content for result in reranked]
         state["citations"] = [
@@ -126,7 +152,11 @@ class ResearchSynthesizeNode:
     async def __call__(self, state: ResearchState) -> ResearchState:
 
         context = state.get("context") or []
-        context_block = "\n\n".join(context) if context else "(no relevant context found)"
+        context_block = (
+            "\n\n".join(f"[{n}] {chunk}" for n, chunk in enumerate(context, start=1))
+            if context
+            else "(no relevant context found)"
+        )
 
         response = await self._llm.ainvoke(
             [
@@ -134,7 +164,9 @@ class ResearchSynthesizeNode:
                     content=(
                         "Answer the following sub-question using only the "
                         "context provided. Be concise and specific. If the "
-                        "context doesn't answer it, say so plainly.\n\n"
+                        "context doesn't answer it, say so plainly. After each "
+                        "statement, cite the passage it comes from by its "
+                        "number, as [n].\n\n"
                         f"Sub-question: {state['sub_question']}\n\n"
                         f"Context:\n{context_block}"
                     )

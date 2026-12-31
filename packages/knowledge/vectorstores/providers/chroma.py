@@ -46,6 +46,10 @@ class ChromaVectorStore(BaseVectorStore):
         options: SearchOptions | None = None,
     ) -> list[SearchResult]:
 
+        # Chroma does not know a document's access level, so a website visitor gets nothing here.
+        if filters.public_only:
+            return []
+
         options = options or SearchOptions()
 
         conditions: list[dict[str, object]] = [
@@ -125,6 +129,9 @@ class ChromaVectorStore(BaseVectorStore):
         filters: SearchFilter,
         limit: int = 500,
     ) -> list[SearchResult]:
+
+        if filters.public_only:
+            return []
 
         conditions: list[dict[str, object]] = [
             {"tenant_id": str(filters.tenant_id)},

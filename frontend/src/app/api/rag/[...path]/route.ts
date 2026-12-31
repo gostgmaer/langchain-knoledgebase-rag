@@ -1,8 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { ACCESS_COOKIE, clearAuthCookies, REFRESH_COOKIE, setAuthCookies } from "@/lib/auth/cookies";
-import { decodeAccessToken, gatewayRefresh } from "@/lib/auth/gateway";
+import { validAccessToken } from "@/lib/auth/access-token";
 
 /**
  * Same-origin proxy to the RAG API. The IAM access token lives in an httpOnly
@@ -15,39 +14,20 @@ import { decodeAccessToken, gatewayRefresh } from "@/lib/auth/gateway";
  * the SSE chat stream work as they do when calling the API directly.
  */
 const RAG_API_URL = process.env.RAG_API_URL ?? "http://127.0.0.1:8088/api/v1";
-const EXPIRY_SKEW_SECONDS = 30;
 
 // Hop-by-hop / recomputed headers that must not be copied across.
 const SKIP_REQUEST_HEADERS = new Set(["host", "connection", "content-length", "cookie", "authorization"]);
 const SKIP_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 
-async function validAccessToken(request: Request): Promise<string | null> {
-  const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
-  if (!accessToken) return null;
-
-  try {
-    if (decodeAccessToken(accessToken).exp - EXPIRY_SKEW_SECONDS > Date.now() / 1000) return accessToken;
-  } catch {
-    /* fall through to refresh */
-  }
-
-  const refreshToken = cookieStore.get(REFRESH_COOKIE)?.value;
-  if (!refreshToken) return null;
-  try {
-    const tokens = await gatewayRefresh(refreshToken, new URL(request.url).origin);
-    setAuthCookies(cookieStore, tokens);
-    return tokens.accessToken;
-  } catch {
-    clearAuthCookies(cookieStore);
-    return null;
-  }
-}
-
 async function handle(request: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
 
-  const token = await validAccessToken(request);
+  let token: string | null;
+  try {
+    token = await validAccessToken(request, await cookies());
+  } catch {
+    return NextResponse.json({ message: "Could not reach the sign-in service. Please try again." }, { status: 503 });
+  }
   if (!token) return NextResponse.json({ message: "Not signed in." }, { status: 401 });
 
   const incoming = new URL(request.url);

@@ -63,3 +63,21 @@ async def test_no_sub_questions_produces_no_findings_without_invoking_the_subgra
 
     assert result["research_findings"] == []
     assert compiled.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_turn_links_to_its_own_retrieval_and_not_the_previous_turns():
+    first, previous = uuid4(), uuid4()
+
+    class _Logged(_FakeCompiledSubgraph):
+        async def ainvoke(self, sub_state: dict) -> dict:
+            result = await super().ainvoke(sub_state)
+            return {**result, "retrieval_id": first if sub_state["sub_question"] == "A?" else uuid4()}
+
+    base = {"sub_questions": ["A?", "B?"], "tenant_id": uuid4(), "model_profile_id": uuid4(), "retrieval_id": previous}
+
+    logged = await ResearcherNode(_FakeSubgraphBuilder(_Logged()))(dict(base))
+    assert logged["retrieval_id"] == first
+
+    not_logged = await ResearcherNode(_FakeSubgraphBuilder(_FakeCompiledSubgraph()))(dict(base))
+    assert not_logged["retrieval_id"] is None

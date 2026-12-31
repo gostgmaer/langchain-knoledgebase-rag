@@ -32,29 +32,31 @@ class PromptBuilder:
     def __init__(self, platform_settings: PlatformSettingsService) -> None:
         self._platform_settings = platform_settings
 
-    async def _dedup_and_budget(self, context: list[str]) -> list[str]:
+    async def _dedup_and_budget(self, context: list[str]) -> list[tuple[int, str]]:
         """
         Drops exact-duplicate chunks (multi-query retrieval can surface
         the same chunk more than once) and truncates to a token budget
-        so a large merged/reranked context can't blow out the prompt.
+        so a large merged/reranked context can't blow out the prompt. Each
+        chunk keeps its position (from 1) in `context`, because that is its
+        number in the list of sources shown under the answer.
         """
 
         seen: set[str] = set()
-        deduped: list[str] = []
-        for chunk in context:
+        deduped: list[tuple[int, str]] = []
+        for number, chunk in enumerate(context, start=1):
             if chunk in seen:
                 continue
             seen.add(chunk)
-            deduped.append(chunk)
+            deduped.append((number, chunk))
 
         budget = await self._platform_settings.get("rag_context_token_budget")
-        budgeted: list[str] = []
+        budgeted: list[tuple[int, str]] = []
         used = 0
-        for chunk in deduped:
+        for number, chunk in deduped:
             tokens = len(_TOKENIZER.encode(chunk))
             if used + tokens > budget:
                 break
-            budgeted.append(chunk)
+            budgeted.append((number, chunk))
             used += tokens
 
         return budgeted
@@ -66,7 +68,9 @@ class PromptBuilder:
         memories: list[MemoryFact],
         context: list[str] | None,
         messages: list[BaseMessage],
+        context_is_cited: bool = False,
     ) -> list[BaseMessage]:
+        """`context_is_cited`: the context already carries the "[n]" markers the answer must keep."""
 
         # Memory/context are folded into the single system message, not
         # appended as separate "human" turns — as separate human messages
@@ -87,8 +91,19 @@ class PromptBuilder:
             budgeted_context = await self._dedup_and_budget(context) if context else []
             if budgeted_context:
                 sources = "\n".join(
-                    f'<source id="{n}">\n{_neutralize(chunk)}\n</source>'
-                    for n, chunk in enumerate(budgeted_context, start=1)
+                    f"<source>\n{_neutralize(chunk)}\n</source>"
+                    if context_is_cited
+                    else f'<source id="{n}">\n{_neutralize(chunk)}\n</source>'
+                    for n, chunk in budgeted_context
+                )
+                how_to_cite = (
+                    "The [n] markers inside the sources are citations. Every statement in "
+                    "your answer must end with the marker of the statement it is based on, "
+                    "with the same number, also when you rephrase, merge or list them. "
+                    "Example: a source says \"Shipping takes 4 days [7].\" and you write "
+                    "\"You will have it in 4 days [7].\" Add no other markers."
+                    if context_is_cited
+                    else "When you use a source, cite it as [n]."
                 )
                 sections.append(
                     "Relevant knowledge retrieved from the knowledge base for "
@@ -103,8 +118,7 @@ class PromptBuilder:
                     "know more about the topic. If the sources only partly "
                     "answer the question, answer the part they cover and say "
                     "plainly what they don't cover, rather than filling the "
-                    "gap yourself. When you use a source, cite it as [n]."
-                    "\n\n" + sources
+                    "gap yourself. " + how_to_cite + "\n\n" + sources
                 )
             else:
                 sections.append(

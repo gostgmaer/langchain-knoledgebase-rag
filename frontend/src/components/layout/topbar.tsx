@@ -17,8 +17,10 @@ export function Topbar({ onMenuClick }: { onMenuClick?: () => void }) {
   const router = useRouter();
   const { session, logout, setViewingTenant } = useSession();
   const { data: health } = useHealth();
-  const { data: currentTenant } = useTenant(session?.tenantId);
-  const directory = useTenantDirectory();
+  // Only a platform admin may read these; anyone else would get a 403 on every page.
+  const isAdmin = session?.role === "admin";
+  const { data: currentTenant } = useTenant(isAdmin ? session.tenantId : null);
+  const directory = useTenantDirectory(isAdmin);
 
   // The header bar itself always renders — only its session-dependent contents swap for a
   // skeleton — so the topbar doesn't disappear and reflow on every hard navigation while the

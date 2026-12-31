@@ -33,7 +33,13 @@ class CreateToolRequestSchema(BaseModel):
 
     timeout_seconds: int = Field(default=30, gt=0)
 
-    retry_count: int = Field(default=3, ge=0)
+    retry_count: int = Field(
+        default=3,
+        ge=0,
+        description=(
+            "Retries after a failure. A call that is not a GET is only retried when the server cannot have acted on it."
+        ),
+    )
 
 
 class UpdateToolRequestSchema(BaseModel):

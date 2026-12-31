@@ -169,11 +169,18 @@ async def lifespan(app: FastAPI):
             exc,
         )
 
+    # In the background: the API is ready without it, and a question that arrives first just waits
+    # for this same load instead of starting its own.
+    warm_up = asyncio.create_task(container.rag.reranker().warm_up()) if settings.features.enable_reranking else None
+
     try:
         yield
 
     finally:
         logger.info("Shutting down EasyDev AI Platform")
+
+        if warm_up is not None:
+            warm_up.cancel()
 
         if checkpointer_conn is not None:
             # A plain sync psycopg connection now (ThreadedPostgresSaver,

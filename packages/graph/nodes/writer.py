@@ -4,14 +4,35 @@ packages/graph/nodes/writer.py
 
 from __future__ import annotations
 
+import re
+
 from langgraph.config import get_stream_writer
 
 from packages.chat.chat_service import LLMChatService
 from packages.chat.request import LLMChatRequest
 from packages.chat.response import LLMChatResponse
+from packages.graph.schemas import ResearchFinding
 from packages.graph.state import GraphState
 from packages.prompts.builder import PromptBuilder
 from packages.shared.messages import normalize_message_content, sanitize_tool_call_args
+
+_MARKER = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+
+
+def _renumber(finding: ResearchFinding, positions: dict[tuple, int]) -> str:
+    """The finding with its own passage numbers replaced by positions in the answer's source list."""
+
+    def replace(match: re.Match) -> str:
+        cited = [int(n) for n in match.group(1).split(",")]
+        numbers = sorted(
+            {
+                positions[(c.document_id, c.chunk_id)]
+                for c in (finding.citations[n - 1] for n in cited if 1 <= n <= len(finding.citations))
+            }
+        )
+        return f"[{', '.join(map(str, numbers))}]" if numbers else ""
+
+    return _MARKER.sub(replace, finding.finding)
 
 
 class WriterNode:
@@ -54,8 +75,31 @@ class WriterNode:
 
         findings = state.get("research_findings") or []
 
+        # Deduped by chunk, keeping the higher score — unlike
+        # RetrieveNode's own multi-query fan-out (which merges by
+        # chunk.id before it ever reaches citations), each sub-question
+        # here runs its own independent research subgraph with no
+        # visibility into what the others retrieved, so the same real
+        # chunk commonly gets pulled into more than one sub-question's
+        # findings (confirmed live: a two-part question against a
+        # single-document knowledge base cited the same chunk twice,
+        # once per sub-question, with two different rerank scores).
+        # Same "keep the higher of the two scores" idiom as
+        # MultiVectorRetriever's own dedup. Computed first, because
+        # each finding numbers its own passages from [1] and those numbers
+        # have to become positions in this one list.
+        deduped: dict[tuple, object] = {}
+        for finding in findings:
+            for citation in finding.citations:
+                key = (citation.document_id, citation.chunk_id)
+                existing = deduped.get(key)
+                if existing is None or citation.score > existing.score:
+                    deduped[key] = citation
+        citations = list(deduped.values())
+        positions = {key: position for position, key in enumerate(deduped, start=1)}
+
         synthesis_context = [
-            f"Sub-question: {finding.sub_question}\nFinding: {finding.finding}"
+            f"Sub-question: {finding.sub_question}\nFinding: {_renumber(finding, positions)}"
             for finding in findings
         ]
 
@@ -73,6 +117,7 @@ class WriterNode:
             memories=state.get("memories") or [],
             context=synthesis_context,
             messages=state["messages"],
+            context_is_cited=True,
         )
 
         request = LLMChatRequest(
@@ -81,32 +126,8 @@ class WriterNode:
             tools=[],
         )
 
-        # Deduped by chunk, keeping the higher score — unlike
-        # RetrieveNode's own multi-query fan-out (which merges by
-        # chunk.id before it ever reaches citations), each sub-question
-        # here runs its own independent research subgraph with no
-        # visibility into what the others retrieved, so the same real
-        # chunk commonly gets pulled into more than one sub-question's
-        # findings (confirmed live: a two-part question against a
-        # single-document knowledge base cited the same chunk twice,
-        # once per sub-question, with two different rerank scores).
-        # Same "keep the higher of the two scores" idiom as
-        # MultiVectorRetriever's own dedup. Computed before the LLM
-        # call (it only depends on `findings`, gathered already by
-        # ResearcherNode) so the streaming path below can push it
-        # through the writer immediately, the same way LLMNode's
-        # already-computed citations arrive as a parameter.
-        deduped: dict[tuple, object] = {}
-        for finding in findings:
-            for citation in finding.citations:
-                key = (citation.document_id, citation.chunk_id)
-                existing = deduped.get(key)
-                if existing is None or citation.score > existing.score:
-                    deduped[key] = citation
-        citations = list(deduped.values())
-
         if state.get("stream"):
-            response = await self._stream(request, citations)
+            response = await self._stream(request, citations, state.get("retrieval_id"))
         else:
             response = await self._chat.chat(request)
 
@@ -120,14 +141,13 @@ class WriterNode:
 
         return state
 
-    async def _stream(self, request: LLMChatRequest, citations: list):
+    async def _stream(self, request: LLMChatRequest, citations: list, retrieval_id=None):
         """
         Same streaming contract as LLMNode._stream (packages/graph/nodes/llm.py):
         pushes token/metadata/usage/citations events through the graph's stream
         writer, since stream_mode="custom" never surfaces a node's final state
-        write — only what it explicitly pushes here. No retrieval_id to push:
-        a multi-part turn never had a single one even on the non-streaming path
-        (each sub-question runs its own research subgraph independently).
+        write — only what it explicitly pushes here. `retrieval_id` is the
+        first sub-question's (see ResearcherNode).
         """
 
         writer = get_stream_writer()
@@ -154,7 +174,7 @@ class WriterNode:
             {
                 "type": "citations",
                 "citations": citations,
-                "retrieval_id": None,
+                "retrieval_id": retrieval_id,
             }
         )
 

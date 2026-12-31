@@ -31,6 +31,7 @@ class _Graph:
         self.failing: set = set()
         self.recovered: list = []
         self.pending_interrupt = False
+        self.after_tools = False
 
     async def invoke(self, state):
         raise RuntimeError("provider down")
@@ -44,6 +45,9 @@ class _Graph:
 
     async def has_pending_interrupt(self, _conversation_id):
         return self.pending_interrupt
+
+    async def stopped_after_tools(self, _conversation_id):
+        return self.after_tools
 
     async def recover(self, conversation_id):
         self.recovered.append(conversation_id)
@@ -119,6 +123,31 @@ async def test_resuming_a_conversation_that_is_not_waiting_is_a_conflict(contain
 
     with pytest.raises(ConflictError):
         await container.chat_service.chat_service().resume(conversation_id, True)
+
+
+@pytest.mark.asyncio
+async def test_approving_again_finishes_an_answer_that_failed_after_the_tool_ran(container, db_session, graph, make):
+    conversation_id = (await make()).id
+    graph.after_tools = True
+
+    with pytest.raises(ConflictError):  # too late to refuse: the tool has run
+        await container.chat_service.chat_service().resume(conversation_id, False)
+
+    response = await container.chat_service.chat_service().resume(conversation_id, True)
+
+    assert response.response == "recovered answer"
+    assert graph.recovered == [conversation_id]
+    assert await _status(db_session, conversation_id) == ConversationStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_a_second_click_while_the_answer_is_being_written_is_a_conflict(container, db_session, graph, make):
+    conversation_id = (await make(stuck_for=timedelta(seconds=5))).id
+    graph.after_tools = True
+
+    with pytest.raises(ConflictError):
+        await container.chat_service.chat_service().resume(conversation_id, True)
+    assert graph.recovered == []
 
 
 @pytest.mark.asyncio

@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { ACCESS_COOKIE } from "@/lib/auth/cookies";
+import { validAccessToken } from "@/lib/auth/access-token";
 import { GATEWAY_PUBLIC_URL, GatewayError, gatewayJson } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 const ALLOWED = new Set(["google", "microsoft", "facebook"]);
 
@@ -16,13 +17,13 @@ const ALLOWED = new Set(["google", "microsoft", "facebook"]);
  */
 export async function GET(request: Request, { params }: { params: Promise<{ provider: string }> }) {
   const { provider } = await params;
-  const origin = new URL(request.url).origin;
+  const origin = requestOrigin(request);
 
   if (!ALLOWED.has(provider)) {
     return NextResponse.json({ error: "Unsupported provider." }, { status: 404 });
   }
 
-  const accessToken = (await cookies()).get(ACCESS_COOKIE)?.value;
+  const accessToken = await validAccessToken(request, await cookies()).catch(() => null);
   if (!accessToken) return NextResponse.redirect(`${origin}/`, 302);
 
   try {

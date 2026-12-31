@@ -21,6 +21,18 @@ def set_can_read_restricted(value: bool) -> Token:
     return _can_read_restricted.set(value)
 
 
+_public_only: ContextVar[bool] = ContextVar("public_documents_only", default=False)
+
+
+def public_only() -> bool:
+    """True while answering a website visitor: only documents marked "public" may be used."""
+    return _public_only.get()
+
+
+def set_public_only(value: bool) -> Token:
+    return _public_only.set(value)
+
+
 _user_id: ContextVar[str | None] = ContextVar("current_user_id", default=None)
 _user_roles: ContextVar[tuple[str, ...]] = ContextVar("current_user_roles", default=())
 _retrieval_filters: ContextVar[dict | None] = ContextVar("retrieval_filters", default=None)

@@ -23,6 +23,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self._client = OpenAIEmbeddings(
             model=settings.rag.embedding_model,
             api_key=settings.ai.openai_api_key,
+            timeout=settings.ai.request_timeout_seconds,
         )
 
     @property

@@ -8,10 +8,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useUpdateDocument } from "@/hooks/use-api";
-import type { DocumentRecord } from "@/lib/api/types";
+import type { DocumentRecord, DocumentVisibility } from "@/lib/api/types";
+import { useSession } from "@/lib/session";
 
 /** Who may retrieve this document, and how it is classified (used by search filters). */
 export function AccessCard({ doc }: { doc: DocumentRecord }) {
+  const { session } = useSession();
+  const mayPublish = session?.role === "admin" || session?.role === "tenant_admin";
   const update = useUpdateDocument(doc.id);
   const [visibility, setVisibility] = useState(doc.visibility);
   const [documentType, setDocumentType] = useState(doc.document_type ?? "");
@@ -47,7 +50,10 @@ export function AccessCard({ doc }: { doc: DocumentRecord }) {
         <form onSubmit={save} className="grid gap-3 text-sm">
           <label className="grid gap-1">
             <span className="text-neutral-500">Who can retrieve it</span>
-            <Select value={visibility} onChange={(e) => setVisibility(e.target.value as "tenant" | "restricted")}>
+            <Select value={visibility} onChange={(e) => setVisibility(e.target.value as DocumentVisibility)}>
+              {(mayPublish || visibility === "public") && (
+                <option value="public">Public: members and visitors of your website chat</option>
+              )}
               <option value="tenant">All members of the workspace</option>
               <option value="restricted">Restricted (administrators, plus the grants below)</option>
             </Select>

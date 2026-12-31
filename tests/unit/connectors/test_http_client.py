@@ -308,3 +308,68 @@ async def test_pinned_resolution_is_skipped_when_allow_private_is_true(monkeypat
     await c.get("https://app.example.test/path")
 
     assert captured["host"] == "app.example.test"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "kept"),
+    [
+        ("https://files.example.test/x", False),
+        ("https://api.example.test:8443/x", False),
+        ("http://api.example.test/x", False),  # same host, but no longer encrypted
+        ("https://api.example.test/moved", True),
+    ],
+)
+async def test_the_clients_own_secrets_only_follow_a_redirect_on_the_same_site(target, kept):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(307, headers={"Location": target}) if len(seen) == 1 else httpx.Response(200)
+
+    c = client(handler, headers={"X-Api-Key": "SECRET", "User-Agent": "bot"}, auth=("user", "pass"))
+    await c.request("POST", "https://api.example.test/start", json={"input": "hi"})
+
+    assert seen[0].headers["x-api-key"] == "SECRET" and "authorization" in seen[0].headers
+    assert ("x-api-key" in seen[1].headers) is kept
+    assert ("authorization" in seen[1].headers) is kept
+    assert seen[1].headers["user-agent"] == "bot"
+    assert seen[1].content == seen[0].content
+
+
+@pytest.mark.asyncio
+async def test_secrets_survive_an_upgrade_to_https():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("x-api-key"))
+        return httpx.Response(301, headers={"Location": "https://api.example.test/x"}) if len(seen) == 1 else httpx.Response(200)
+
+    await client(handler, headers={"X-Api-Key": "SECRET"}).get("http://api.example.test/x")
+    assert seen == ["SECRET", "SECRET"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "safe_to_repeat", "attempts"),
+    [
+        (httpx.ReadTimeout("slow"), False, 1),
+        (httpx.Response(502), False, 1),
+        (httpx.ConnectError("refused"), False, 3),  # never reached the server
+        (httpx.Response(429), False, 3),  # the server turned it away
+        (httpx.ReadTimeout("slow"), True, 3),
+    ],
+)
+async def test_a_call_that_may_have_worked_is_not_sent_again(failure, safe_to_repeat, attempts):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    c = client(handler, max_retries=2, safe_to_repeat=safe_to_repeat)
+    with pytest.raises(ConnectorHttpError):
+        await c.request("POST", "https://api.example.test/orders", json={})
+    assert len(calls) == attempts

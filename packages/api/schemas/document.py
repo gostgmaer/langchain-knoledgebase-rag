@@ -192,7 +192,7 @@ class DocumentUpdateSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    visibility: Literal["tenant", "restricted"] | None = None
+    visibility: Literal["public", "tenant", "restricted"] | None = None
     allowed_roles: list[str] | None = Field(default=None, max_length=50)
     allowed_users: list[str] | None = Field(default=None, max_length=200)
     document_type: str | None = Field(default=None, max_length=64)

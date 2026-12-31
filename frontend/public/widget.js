@@ -141,6 +141,9 @@
           .map(function (c) {
             return c.document_name || c.source_name || "source";
           })
+          .filter(function (name, i, all) {
+            return all.indexOf(name) === i; // several passages often come from one document
+          })
           .join(", ");
       messages.appendChild(cites);
     }
@@ -196,7 +199,11 @@
       }),
     })
       .then(function (r) {
-        if (r.status === 429) throw new Error("Too many messages — please wait a moment.");
+        if (r.status === 429) {
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            throw new Error(body.message || "Too many messages — please wait a moment.");
+          });
+        }
         if (r.status === 403) throw new Error("This site is not registered for this chat widget.");
         if (!r.ok) throw new Error("Something went wrong (" + r.status + ").");
         return r.json();

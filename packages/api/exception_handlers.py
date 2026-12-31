@@ -59,7 +59,20 @@ async def http_exception_handler(
             error="HTTPException",
             message=str(exc.detail),
         ).model_dump(mode="json"),
+        headers=getattr(exc, "headers", None),
     )
+
+
+_PROVIDER_MODULES = ("google.genai", "google.api_core", "openai", "anthropic", "groq")
+
+
+def _raised_inside_provider_sdk(exc: BaseException) -> bool:
+    tb = exc.__traceback__
+    while tb is not None:
+        if str(tb.tb_frame.f_globals.get("__name__", "")).startswith(_PROVIDER_MODULES):
+            return True
+        tb = tb.tb_next
+    return False
 
 
 def _is_provider_outage(exc: BaseException, seen: set[int] | None = None) -> bool:
@@ -77,9 +90,15 @@ def _is_provider_outage(exc: BaseException, seen: set[int] | None = None) -> boo
         module = type(exc).__module__ or ""
         name = type(exc).__name__
         status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-        if module.startswith(("google.genai", "google.api_core", "openai", "anthropic", "groq")) and (
+        if module.startswith(_PROVIDER_MODULES) and (
             name in {"ServerError", "ServiceUnavailable", "APIConnectionError", "APITimeoutError", "InternalServerError", "RateLimitError"}
             or status_code in (429, 500, 502, 503, 504)
+        ):
+            return True
+        # A stalled call ends as a plain TimeoutError, not an SDK class; our own timeouts (database,
+        # cache) must not be blamed on the provider, so look at where it was raised.
+        if (isinstance(exc, TimeoutError) or name in {"ReadTimeout", "ConnectTimeout"}) and (
+            _raised_inside_provider_sdk(exc)
         ):
             return True
         if name in {"CircuitBreakerOpenError", "CircuitOpenError"}:

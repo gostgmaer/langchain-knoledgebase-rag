@@ -25,6 +25,12 @@ logger = get_logger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 REDIRECT_STATUS = {301, 302, 303, 307, 308}
+# All that may follow a redirect to another site. Everything else could be a secret: API keys travel
+# in headers of any name, so this lists what is safe rather than what is not.
+CROSS_ORIGIN_HEADERS = {"accept", "accept-language", "user-agent", "if-none-match", "if-modified-since", "range"}
+# Failures where the server cannot have acted on the request: it was never sent, or was turned away.
+NOT_PROCESSED_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+NOT_PROCESSED_STATUS = {429}
 MAX_RETRY_AFTER_SECONDS = 60.0
 
 
@@ -222,6 +228,8 @@ class ResilientHttpClient:
     breaker_threshold: int = 5
     breaker_cooldown: float = 30.0
     allow_private: bool = False
+    safe_to_repeat: bool = True
+    """False for calls that may do something (create an order): only retried when the server cannot have acted."""
     raise_auth_errors: bool = True
     """API connectors want 401/403 as AuthenticationFailed; a crawler treats them as ordinary pages."""
     transport: httpx.AsyncBaseTransport | None = None
@@ -268,13 +276,15 @@ class ResilientHttpClient:
 
     async def _with_redirects(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         current = url
+        same_site = True
         for _hop in range(self.max_redirects + 1):
-            response = await self._send_with_retries(method, current, **dict(kwargs))
+            response = await self._send_with_retries(method, current, same_site=same_site, **dict(kwargs))
             if response.status_code in REDIRECT_STATUS and (location := response.headers.get("location")):
                 target = urljoin(current, location)
-                if urlsplit(target).netloc != urlsplit(current).netloc:
-                    # Never forward credentials to a different host (e.g. a pre-signed download URL).
+                if not _keeps_credentials(current, target):
+                    # Never forward credentials to a different site (e.g. a pre-signed download URL).
                     kwargs = _without_credentials(kwargs)
+                    same_site = False
                 current = target
                 if response.status_code == 303:
                     method = "GET"
@@ -282,7 +292,7 @@ class ResilientHttpClient:
             return response
         raise ConnectorHttpError(f"Too many redirects starting at {_safe(url)}.")
 
-    async def _send_with_retries(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+    async def _send_with_retries(self, method: str, url: str, *, same_site: bool = True, **kwargs: Any) -> httpx.Response:
         host = urlsplit(url).netloc
         await assert_public_url(url, allow_private=self.allow_private)
         raise_auth = kwargs.pop("raise_auth_errors", self.raise_auth_errors)
@@ -291,10 +301,11 @@ class ResilientHttpClient:
         while True:
             self._check_breaker(host)
             try:
-                response = await self._send_once(method, url, host, **kwargs)
+                response = await self._send_once(method, url, host, same_site=same_site, **kwargs)
             except (httpx.TransportError, httpx.TimeoutException) as exc:
                 self._record_failure(host, f"{type(exc).__name__}")
-                if attempt >= self.max_retries:
+                may_retry = self.safe_to_repeat or isinstance(exc, NOT_PROCESSED_ERRORS)
+                if attempt >= self.max_retries or not may_retry:
                     raise ConnectorHttpError(
                         f"{type(exc).__name__} calling {_safe(url)} (gave up after {attempt + 1} attempts).",
                         retryable=True,
@@ -311,7 +322,8 @@ class ResilientHttpClient:
                 if response.status_code == 429:
                     self.stats.rate_limited += 1
                 self._record_failure(host, f"HTTP {response.status_code}")
-                if attempt >= self.max_retries:
+                may_retry = self.safe_to_repeat or response.status_code in NOT_PROCESSED_STATUS
+                if attempt >= self.max_retries or not may_retry:
                     raise ConnectorHttpError(
                         f"HTTP {response.status_code} from {_safe(url)} (gave up after {attempt + 1} attempts).",
                         status=response.status_code,
@@ -333,11 +345,19 @@ class ResilientHttpClient:
                 )
             return response
 
-    async def _send_once(self, method: str, url: str, host: str, **kwargs: Any) -> httpx.Response:
+    async def _send_once(self, method: str, url: str, host: str, *, same_site: bool = True, **kwargs: Any) -> httpx.Response:
         async with self._semaphore:
             await self._throttle(host)
             self.stats.requests += 1
-            response = await self._client.request(method, url, **kwargs)
+            if same_site:
+                response = await self._client.request(method, url, **kwargs)
+            else:
+                # The client adds its own headers and auth to every request; take them off again.
+                request = self._client.build_request(method, url, **kwargs)
+                own = {name.lower() for name in self.headers} - {name.lower() for name in kwargs.get("headers") or {}}
+                for name in own - CROSS_ORIGIN_HEADERS:
+                    request.headers.pop(name, None)
+                response = await self._client.send(request, auth=None)
             if len(response.content) > self.max_response_bytes:
                 raise ConnectorHttpError(f"Response from {_safe(url)} is larger than the allowed size.")
             return response
@@ -399,11 +419,20 @@ class ResilientHttpClient:
                 return
 
 
+def _keeps_credentials(current: str, target: str) -> bool:
+    """Same scheme, host and port, or the same host moving from http up to https."""
+    a, b = httpx.URL(current), httpx.URL(target)
+    ports = {"http": 80, "https": 443}
+    origin_a = (a.scheme, a.host, a.port or ports.get(a.scheme))
+    origin_b = (b.scheme, b.host, b.port or ports.get(b.scheme))
+    return origin_a == origin_b or (origin_a == ("http", b.host, 80) and origin_b == ("https", b.host, 443))
+
+
 def _without_credentials(kwargs: dict[str, Any]) -> dict[str, Any]:
     cleaned = dict(kwargs)
     cleaned.pop("auth", None)
     if cleaned.get("headers"):
-        cleaned["headers"] = {k: v for k, v in cleaned["headers"].items() if k.lower() not in ("authorization", "cookie")}
+        cleaned["headers"] = {k: v for k, v in cleaned["headers"].items() if k.lower() in CROSS_ORIGIN_HEADERS}
     return cleaned
 
 

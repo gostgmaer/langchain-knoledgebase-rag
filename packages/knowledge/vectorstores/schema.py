@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from packages.domain.models.document_chunk import DocumentChunk
-from packages.shared.access import can_read_restricted, current_user_id, current_user_roles
+from packages.shared.access import can_read_restricted, current_user_id, current_user_roles, public_only
 
 
 @dataclass(slots=True)
@@ -22,6 +22,9 @@ class SearchFilter:
     include_restricted: bool = field(default_factory=can_read_restricted)
     user_id: str | None = field(default_factory=current_user_id)
     user_roles: tuple[str, ...] = field(default_factory=current_user_roles)
+
+    public_only: bool = field(default_factory=public_only)
+    """Website visitors: only documents marked "public". Wins over every other access setting."""
 
     # Metadata filters, applied inside the search query itself.
     knowledge_base_id: UUID | None = None

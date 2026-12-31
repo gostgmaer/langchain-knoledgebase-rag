@@ -38,6 +38,18 @@ class ModelProfileRepository(BaseRepository[ModelProfile]):
 
         return await self.scalar(stmt)
 
+    async def get_by_provider_and_model(
+        self,
+        provider: str,
+        model: str,
+    ) -> ModelProfile | None:
+        return await self.scalar(
+            select(ModelProfile).where(
+                func.lower(ModelProfile.provider) == provider.lower(),
+                ModelProfile.model == model,
+            ).limit(1)
+        )
+
     async def get_default(
         self,
     ) -> ModelProfile | None:

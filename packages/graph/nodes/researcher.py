@@ -38,6 +38,8 @@ class ResearcherNode:
                         "sub_question": sub_question,
                         "tenant_id": state["tenant_id"],
                         "model_profile_id": state["model_profile_id"],
+                        "user_id": state.get("user_id"),
+                        "conversation_id": state.get("conversation_id"),
                     }
                 )
                 for sub_question in sub_questions
@@ -52,5 +54,8 @@ class ResearcherNode:
             )
             for sub_question, result in zip(sub_questions, results, strict=True)
         ]
+        # Each part has its own Retrieval Log entry; an answer links to one, so it gets the first.
+        # Always set, or the previous turn's id would still be in the checkpointed state.
+        state["retrieval_id"] = next((r["retrieval_id"] for r in results if r.get("retrieval_id")), None)
 
         return state

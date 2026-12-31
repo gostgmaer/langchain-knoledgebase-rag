@@ -9,6 +9,7 @@ import {
   gatewayLogin,
   sessionFromClaims,
 } from "@/lib/auth/gateway";
+import { requestOrigin } from "@/lib/auth/origin";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const tokens = await gatewayLogin(email, password, new URL(request.url).origin);
+    const tokens = await gatewayLogin(email, password, requestOrigin(request));
     const claims = decodeAccessToken(tokens.accessToken);
 
     const cookieStore = await cookies();

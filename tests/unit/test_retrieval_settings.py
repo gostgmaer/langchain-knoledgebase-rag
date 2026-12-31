@@ -93,3 +93,24 @@ async def test_with_reranking_on_the_configured_top_k_reaches_the_reranker():
     await node(_state())
 
     assert reranker.rerank.await_args.kwargs["top_k"] == 7
+
+
+@pytest.mark.asyncio
+async def test_each_part_of_a_multi_part_question_is_in_the_retrieval_log():
+    from packages.graph.subgraphs.research import ResearchRetrieveNode
+
+    results = [_result(0, 0.03), _result(1, 0.02)]
+    log = SimpleNamespace(record=AsyncMock())
+    node = ResearchRetrieveNode(
+        SimpleNamespace(search=AsyncMock(return_value=results)),
+        SimpleNamespace(rerank=AsyncMock(return_value=[SimpleNamespace(chunk=results[1].chunk, score=4.0)])),
+        log,
+    )
+    tenant = uuid4()
+
+    state = await node({"sub_question": "How long is the warranty?", "tenant_id": tenant, "model_profile_id": uuid4()})
+
+    record = log.record.await_args.args[0]
+    assert record.retrieval_id == state["retrieval_id"]
+    assert record.tenant_id == tenant
+    assert [c.selected for c in record.candidates] == [False, True]

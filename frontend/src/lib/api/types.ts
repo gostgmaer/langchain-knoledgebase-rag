@@ -146,8 +146,8 @@ export interface DocumentRecord {
   error_reason: string | null;
   processed_at: string | null;
   embedding_is_stale: boolean | null;
-  /** "tenant" = every member may retrieve it; "restricted" = administrators only. */
-  visibility: "tenant" | "restricted";
+  /** "public" = members and website chat visitors; "tenant" = every member; "restricted" = administrators only. */
+  visibility: DocumentVisibility;
   source_type: string | null;
   source_id: string | null;
   source_name: string | null;
@@ -166,16 +166,18 @@ export interface DocumentRecord {
   tags: string[] | null;
 }
 
+export type DocumentVisibility = "public" | "tenant" | "restricted";
+
 export interface DocumentUploadOptions {
   chunkingStrategy?: ChunkingStrategy;
   documentType?: string;
   category?: string;
   tags?: string;
-  visibility?: "tenant" | "restricted";
+  visibility?: DocumentVisibility;
 }
 
 export interface DocumentUpdate {
-  visibility?: "tenant" | "restricted";
+  visibility?: DocumentVisibility;
   allowed_roles?: string[] | null;
   allowed_users?: string[] | null;
   document_type?: string | null;

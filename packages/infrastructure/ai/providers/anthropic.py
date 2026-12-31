@@ -22,4 +22,5 @@ class AnthropicProvider(BaseProvider):
             model=self.config.model,
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
+            timeout=settings.ai.request_timeout_seconds,
         )

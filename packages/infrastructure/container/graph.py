@@ -303,6 +303,7 @@ class GraphContainer(containers.DeclarativeContainer):
         ResearchRetrieveNode,
         knowledge_manager=rag.knowledge_manager,
         reranker=rag.reranker,
+        retrieval_log=retrieval_log,
         retrieval_settings=retrieval_settings,
     )
 

@@ -43,7 +43,9 @@ class GoogleEmbeddingProvider(EmbeddingProvider):
             max_requests=settings.rag.embedding_rate_limit_requests_per_minute,
             max_tokens=settings.rag.embedding_rate_limit_tokens_per_minute,
         )
-        self._client = RateLimitedEmbeddings(wrapped=raw_client, limiter=limiter)
+        self._client = RateLimitedEmbeddings(
+            wrapped=raw_client, limiter=limiter, timeout=settings.ai.request_timeout_seconds
+        )
 
     @property
     def client(self) -> Embeddings:
