@@ -201,7 +201,7 @@
       .then(function (r) {
         if (r.status === 429) {
           return r.json().catch(function () { return {}; }).then(function (body) {
-            throw new Error(body.detail || "Too many messages — please wait a moment.");
+            throw new Error(body.message || "Too many messages — please wait a moment.");
           });
         }
         if (r.status === 403) throw new Error("This site is not registered for this chat widget.");

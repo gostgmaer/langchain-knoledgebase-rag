@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Response
 
+from packages.api.exception_handlers import http_exception_handler
 from packages.api.routers import documents, widget
 from packages.api.schemas.widget import WidgetChatRequestSchema
 from packages.knowledge.vectorstores.providers.chroma import ChromaVectorStore
@@ -93,6 +94,10 @@ async def test_limits_count_each_visitor_and_the_whole_widget(monkeypatch):
     with pytest.raises(HTTPException) as refused:
         await _send(container, uuid4())
     assert refused.value.status_code == 429
+    # The visitor's browser only shows the reason when the reply carries the CORS header.
+    reply = await http_exception_handler(MagicMock(), refused.value)
+    assert reply.headers["access-control-allow-origin"] == ORIGIN
+    assert b"limit for today" in reply.body
     assert "request" not in seen
 
 

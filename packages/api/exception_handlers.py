@@ -59,6 +59,7 @@ async def http_exception_handler(
             error="HTTPException",
             message=str(exc.detail),
         ).model_dump(mode="json"),
+        headers=getattr(exc, "headers", None),
     )
 
 

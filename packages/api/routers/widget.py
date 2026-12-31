@@ -148,11 +148,15 @@ async def chat(
     agent = await _agent_for(public_id, container)
     _require_origin(agent, request, response)
 
+    # An error is a new response, without the headers just set; the browser would hide it from the widget.
+    cors_headers = dict(response.headers)
+
     client_ip = request.client.host if request.client else "unknown"
     if await is_rate_limited("widget", f"{public_id}:{client_ip}", MAX_MESSAGES_PER_MINUTE):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many messages. Please wait a moment and try again.",
+            headers=cors_headers,
         )
 
     # The limit above is per visitor, so this is what bounds the AI cost of one widget.
@@ -161,6 +165,7 @@ async def chat(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="This chat has reached its limit for today. Please try again tomorrow.",
+            headers=cors_headers,
         )
 
     visitor_user_id = _visitor_user_id(agent.id, payload.visitor_id)
