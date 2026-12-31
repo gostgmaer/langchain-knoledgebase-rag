@@ -2669,6 +2669,24 @@ through Traefik, both health checks, and the web image. The deploy script itself
 With a stand-in AI (fixed delays): first words 2.2 s -> 1.4 s for one user, 3.3 s -> 3.1 s for 10 at the same moment, where
 the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
 
+### 75. ✅ The website chat could use internal documents, and custom tools could leak keys or repeat an action
+
+- **The website chat searched every document that was not "restricted"**, so a stranger could be answered from an internal
+  handbook. Documents now have a third access level, `public`, and the widget searches nothing else (`public_only` in
+  `packages/shared/access.py`). Only administrators can choose it. **Existing widgets find no documents until some are
+  marked public.** With `VECTOR_STORE_BACKEND=chroma`, which does not store access levels, the widget finds nothing.
+- **The widget used the visitor id from the browser as a user id**, so a member's own id would have opened that member's
+  memories and conversation. It is now turned into a separate id per agent; existing visitors start a new conversation.
+- **All visitors shared 20 messages a minute**, because the API only saw Traefik's address. It now sees each visitor's.
+  Since that shared limit also bounded the cost, each widget has a daily limit (Platform Settings, 1,000 by default).
+- **A redirect to another site was sent the tool's own headers and login.** Only harmless headers are sent now.
+- **A custom tool's POST was sent again after a timeout**, up to 4 times. It is now only retried when the server cannot
+  have acted on it.
+- **Other sites could show the web app in a frame.** `frontend/next.config.ts` now sends the usual security headers.
+
+Still open: with `VECTOR_STORE_BACKEND=chroma`, `restricted` documents are not withheld from members either. The default
+(`pgvector`) enforces it.
+
 ---
 
 ## 📝 Doc-only — code was already fine, `docs/BUILD_STATUS.md` was stale

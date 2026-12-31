@@ -58,12 +58,16 @@ def make_webhook_tool(tool: Tool) -> StructuredTool:
     headers = headers if isinstance(headers, dict) else {}
     timeout = float(tool.timeout_seconds)
     max_retries = min(tool.retry_count, 5)
+    # Anything but a GET may do something (create an order, open a ticket), so it is not sent again
+    # when the first attempt may already have worked.
+    safe_to_repeat = method == "GET"
 
     async def _run(input: str) -> str:
         client = ResilientHttpClient(
             headers=headers,
             timeout=timeout,
             max_retries=max_retries,
+            safe_to_repeat=safe_to_repeat,
             allow_private=settings.rag.connector_allow_private_hosts,
         )
         try:
@@ -74,7 +78,10 @@ def make_webhook_tool(tool: Tool) -> StructuredTool:
             text = response.text
         except (BlockedUrlError, ConnectorHttpError) as exc:
             logger.warning("Webhook tool call failed", tool=tool.slug, error=str(exc))
-            return f"Tool '{tool.name}' call failed: {exc}"
+            message = f"Tool '{tool.name}' call failed: {exc}"
+            if not safe_to_repeat and getattr(exc, "retryable", False):
+                message += " It may still have gone through: do not call it again, tell the user to check first."
+            return message
         finally:
             await client.aclose()
         return text[:MAX_RESPONSE_CHARS]

@@ -73,6 +73,7 @@ export function DocumentsView({ basePath }: { basePath: string }) {
                         <Badge variant="outline">{doc.source_name ?? doc.source_type}</Badge>
                       </Link>
                     )}
+                    {doc.visibility === "public" && <Badge variant="outline">public</Badge>}
                     {doc.visibility === "restricted" && <Badge variant="outline">admins only</Badge>}
                     {doc.document_type && <Badge variant="secondary">{doc.document_type}</Badge>}
                     {doc.category && <Badge variant="secondary">{doc.category}</Badge>}

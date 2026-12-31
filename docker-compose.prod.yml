@@ -119,6 +119,9 @@ services:
     # default (true) the API fails to start.
     environment:
       SCHEMA_INIT_AT_STARTUP: "false"
+      # Take the visitor's address from Traefik; otherwise everyone shares Traefik's own address and one
+      # rate limit. Private ranges only, and only Traefik can reach this container from outside.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
 
     # The reranker model (~90MB), downloaded once instead of on every deploy.
     volumes:
@@ -170,6 +173,9 @@ services:
     # default (true) the API fails to start.
     environment:
       SCHEMA_INIT_AT_STARTUP: "false"
+      # Take the visitor's address from Traefik; otherwise everyone shares Traefik's own address and one
+      # rate limit. Private ranges only, and only Traefik can reach this container from outside.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
 
     # The reranker model (~90MB), downloaded once instead of on every deploy.
     volumes:

@@ -32,7 +32,9 @@ def _retrievable_chunk(filters: SearchFilter):
         Document.is_deleted.is_(False),
     ]
 
-    if not filters.include_restricted:
+    if filters.public_only:
+        conditions.append(Document.visibility == "public")
+    elif not filters.include_restricted:
         # Open documents, plus restricted ones this caller was let into by role or by user id.
         grants = []
         if filters.user_roles:
@@ -40,7 +42,7 @@ def _retrievable_chunk(filters: SearchFilter):
         if filters.user_id:
             grants.append(Document.allowed_users.contains([filters.user_id]))
         conditions.append(
-            or_(Document.visibility.is_(None), Document.visibility == "tenant", *grants)
+            or_(Document.visibility.is_(None), Document.visibility.in_(("tenant", "public")), *grants)
         )
     if filters.knowledge_base_id is not None:
         conditions.append(Document.knowledge_base_id == filters.knowledge_base_id)

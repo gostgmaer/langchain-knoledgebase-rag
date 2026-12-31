@@ -199,7 +199,11 @@
       }),
     })
       .then(function (r) {
-        if (r.status === 429) throw new Error("Too many messages — please wait a moment.");
+        if (r.status === 429) {
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            throw new Error(body.detail || "Too many messages — please wait a moment.");
+          });
+        }
         if (r.status === 403) throw new Error("This site is not registered for this chat widget.");
         if (!r.ok) throw new Error("Something went wrong (" + r.status + ").");
         return r.json();

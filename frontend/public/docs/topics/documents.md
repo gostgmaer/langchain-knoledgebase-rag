@@ -6,7 +6,7 @@ triggered by an upload instead of a sync. Track an upload still in progress on t
 
 The list shows, per document: its name (linking to its detail page and version history), badges for
 where it came from (a knowledge source name, if it wasn't a direct upload), **admins only**
-visibility when restricted, document type/category/tags, processing **status**, chunking strategy,
+visibility when restricted, **public** when the website chat may use it too, document type/category/tags, processing **status**, chunking strategy,
 chunk count, whether this is the **current** version or a **superseded** one, size, and when it was
 uploaded. Re-uploading the same document creates a new version rather than silently overwriting the
 old one — the version history icon jumps straight to it. **Delete** removes a document from the

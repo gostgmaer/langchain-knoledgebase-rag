@@ -240,7 +240,8 @@ function WidgetSection({
           <Label>Embeddable chat widget</Label>
           <p className="text-xs text-neutral-500">
             A chat bubble a customer can drop on their own website. Restricted tool access — no IAM
-            lookups, no webhook tools, knowledge-base search only.
+            lookups, no webhook tools, knowledge-base search only. It answers only from documents whose
+            access is set to Public.
           </p>
         </div>
         <Switch

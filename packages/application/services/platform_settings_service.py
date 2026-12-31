@@ -88,6 +88,11 @@ SETTINGS: tuple[SettingSpec, ...] = (
         help="Tighter cap layered on top of the general one, for /chat, /search and document uploads. 0 disables just this tighter cap.",
     ),
     SettingSpec(
+        "widget_daily_message_limit", "Website chat messages per day (each widget)", "int",
+        1000, minimum=0,
+        help="All visitors of one widget together, so a busy or abused site cannot run up the AI bill. Resets at midnight UTC. 0 disables it.",
+    ),
+    SettingSpec(
         "cors_origins", "Allowed browser origins (admin app)", "string_list",
         ["http://localhost:3000", "http://127.0.0.1:3000"],
         help="Origins allowed to call this API directly from a browser (the admin frontend's own origin). Not the embeddable widget — that's per-agent, configured on the Agents page.",

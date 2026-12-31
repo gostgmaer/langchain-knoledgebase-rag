@@ -9,6 +9,23 @@ vi.mock("@/hooks/use-api", () => ({
   useUploadJob: (id: string | null) => ({ data: id ? { status: "SUCCEEDED", file_name: "a.md" } : undefined }),
 }));
 
+let role = "customer";
+vi.mock("@/lib/session", () => ({ useSession: () => ({ session: { role } }) }));
+
+it.each([
+  ["customer", false],
+  ["tenant_admin", true],
+  ["admin", true],
+])("offers public access to administrators only (%s)", (current, offered) => {
+  role = current;
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <UploadDropzone />
+    </QueryClientProvider>,
+  );
+  expect(container.querySelector('#doc-visibility option[value="public"]') !== null).toBe(offered);
+});
+
 it("reloads the document list once the upload has been ingested", async () => {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");

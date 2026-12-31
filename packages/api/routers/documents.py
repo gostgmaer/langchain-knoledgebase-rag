@@ -48,10 +48,21 @@ from packages.knowledge.loaders.factory import LoaderFactory
 from packages.knowledge.pipelines.ingestion import PIPELINE_VERSION
 from packages.knowledge.schemas import ChunkingStrategy, IngestionRequest
 from packages.sdk.common.exceptions import SDKException
+from packages.shared.access import can_read_restricted
 from packages.shared.logging import get_logger
 from packages.worker.jobs import cleanup_orphaned_scratch_files
 
 logger = get_logger(__name__)
+
+
+def _require_admin_to_publish(visibility: str | None) -> None:
+    """"public" shows a document to anyone on the internet, so writing documents is not enough to choose it."""
+    if visibility == "public" and not can_read_restricted():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an administrator can make a document public.",
+        )
+
 
 router = APIRouter(
     prefix="/documents",
@@ -83,14 +94,18 @@ async def upload_document(
     document_type: str | None = Query(default=None, max_length=64),
     category: str | None = Query(default=None, max_length=64),
     tags: str | None = Query(default=None, description="Comma-separated tags."),
-    visibility: Literal["tenant", "restricted"] = Query(
+    visibility: Literal["public", "tenant", "restricted"] = Query(
         default="tenant",
-        description="'restricted' documents are retrievable by administrators only.",
+        description=(
+            "'restricted' documents are retrievable by administrators only. 'public' ones may also be "
+            "used to answer visitors of the website chat; only an administrator may choose it."
+        ),
     ),
     container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
+    _require_admin_to_publish(visibility)
 
     knowledge_bases = container.repositories.knowledge_base()
     model_profiles = container.repositories.model_profile()
@@ -679,7 +694,8 @@ async def reindex_document(
     summary="Change a document's access level or classification",
     description=(
         "Sets `visibility` ('tenant' = every member may retrieve it, 'restricted' = administrators "
-        "only), `document_type`, `category` and `tags`. Takes effect on the next retrieval: access is "
+        "only, 'public' = members and visitors of the website chat, chosen by administrators), "
+        "`document_type`, `category` and `tags`. Takes effect on the next retrieval: access is "
         "enforced inside the search query, nothing is re-indexed. Every change is audited."
     ),
 )
@@ -699,6 +715,8 @@ async def update_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
     changes = payload.model_dump(exclude_unset=True)
+    if document.visibility != "public":
+        _require_admin_to_publish(changes.get("visibility"))
     if "tags" in changes and changes["tags"] is not None:
         changes["tags"] = _parse_tags(",".join(changes["tags"]))
     for grant in ("allowed_roles", "allowed_users"):

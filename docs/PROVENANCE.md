@@ -130,8 +130,9 @@ exists yet, so no accuracy improvement is claimed.
 
 ## 10. Access control, filters and database-level isolation
 
-* **Per-document access**: `documents.visibility` is `tenant` (every member may retrieve it, the default) or
-  `restricted` (administrators only). Set on upload (`visibility=`) or changed with `PATCH /documents/{id}`
+* **Per-document access**: `documents.visibility` is `tenant` (every member may retrieve it, the default),
+  `restricted` (administrators only) or `public` (every member, and visitors of the website chat, which searches nothing
+  else; only an administrator can choose it). Set on upload (`visibility=`) or changed with `PATCH /documents/{id}`
   (audited as `document.access_changed`); it applies to the next question, nothing is re-indexed. Enforced **inside
   the retrieval SQL**, so a restricted chunk never leaves the database for a member. The caller's clearance is a
   request-scoped value set by the authentication middleware (`packages/shared/access.py`); it defaults to **no

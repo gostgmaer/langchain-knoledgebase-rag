@@ -236,3 +236,15 @@ def test_chat_filters_keep_only_known_non_empty_keys():
     finally:
         set_retrieval_filters(None)
     assert retrieval_filters() == {}
+
+
+@pytest.mark.asyncio
+async def test_a_website_visitor_only_reaches_public_documents():
+    # Clearance and grants must not widen it.
+    sql = await _search_sql(public_only=True, include_restricted=True, user_roles=("finance",), user_id="u-1")
+    assert "documents.visibility = " in sql
+    assert "documents.visibility IS NULL" not in sql
+    assert "documents.allowed_roles" not in sql
+
+    # Members still find public documents.
+    assert "documents.visibility IN" in await _search_sql(include_restricted=False)
