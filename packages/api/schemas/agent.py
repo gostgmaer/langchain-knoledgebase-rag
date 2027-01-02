@@ -17,6 +17,10 @@ def _validate_origins(origins: list[str] | None) -> list[str] | None:
     return origins
 
 
+_FROM_PROFILE = "Ignored: the provider and model always come from the agent's model profile."
+_OVERRIDE = "Set to use this instead of the model profile's value. Null uses the profile's."
+
+
 class CreateAgentRequestSchema(BaseModel):
     """Incoming request to create an agent."""
 
@@ -30,17 +34,17 @@ class CreateAgentRequestSchema(BaseModel):
 
     system_prompt: str = Field(min_length=1)
 
-    llm_provider: str = Field(min_length=1, max_length=50)
+    llm_provider: str | None = Field(default=None, max_length=50, deprecated=True, description=_FROM_PROFILE)
 
-    llm_model: str = Field(min_length=1, max_length=100)
+    llm_model: str | None = Field(default=None, max_length=100, deprecated=True, description=_FROM_PROFILE)
 
     model_profile_id: UUID
 
-    temperature: float = Field(default=0.2, ge=0, le=2)
+    temperature: float | None = Field(default=None, ge=0, le=2, description=_OVERRIDE)
 
-    top_p: float = Field(default=0.95, ge=0, le=1)
+    top_p: float | None = Field(default=None, ge=0, le=1, description=_OVERRIDE)
 
-    max_tokens: int = Field(default=4096, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0, description=_OVERRIDE)
 
 
 class UpdateAgentRequestSchema(BaseModel):
@@ -56,17 +60,17 @@ class UpdateAgentRequestSchema(BaseModel):
 
     system_prompt: str | None = Field(default=None, min_length=1)
 
-    llm_provider: str | None = Field(default=None, min_length=1, max_length=50)
+    llm_provider: str | None = Field(default=None, max_length=50, deprecated=True, description=_FROM_PROFILE)
 
-    llm_model: str | None = Field(default=None, min_length=1, max_length=100)
+    llm_model: str | None = Field(default=None, max_length=100, deprecated=True, description=_FROM_PROFILE)
 
     model_profile_id: UUID | None = None
 
-    temperature: float | None = Field(default=None, ge=0, le=2)
+    temperature: float | None = Field(default=None, ge=0, le=2, description=_OVERRIDE)
 
-    top_p: float | None = Field(default=None, ge=0, le=1)
+    top_p: float | None = Field(default=None, ge=0, le=1, description=_OVERRIDE)
 
-    max_tokens: int | None = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0, description=_OVERRIDE)
 
     is_active: bool | None = None
 
@@ -96,6 +100,11 @@ class AgentResponseSchema(BaseModel):
     temperature: float
     top_p: float
     max_tokens: int
+    sampling_overrides: list[str] = Field(
+        default_factory=list,
+        description="Which of temperature, top_p and max_tokens this agent sets itself. The others show the profile's value.",
+    )
+    is_default: bool = Field(default=False, description="The agent that answers chats where nobody picked one.")
     is_active: bool
     status: str
     widget_enabled: bool

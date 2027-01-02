@@ -2684,8 +2684,35 @@ the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
   have acted on it.
 - **Other sites could show the web app in a frame.** `frontend/next.config.ts` now sends the usual security headers.
 
-Still open: with `VECTOR_STORE_BACKEND=chroma`, `restricted` documents are not withheld from members either. The default
-(`pgvector`) enforces it.
+### 76. ✅ Nobody could delete a chat, and agent settings did nothing
+
+- **Chats and memories could not be deleted.** `DELETE /conversations/{id}` removes the messages, feedback, graph state,
+  retrieval logs and memories of a chat. `/memories` lists and deletes what is remembered about the caller (Settings
+  page). A deleted chat's tokens and cost leave the usage reports too. Copies in LangSmith, when tracing is on, stay.
+- **The chat list lived in one browser.** `GET /conversations` now keeps it on the server. Looking at the history of an
+  unknown id no longer creates an empty conversation.
+- **Deleting a document left the uploaded file in the Upload Service.** A worker job now deletes it, with retries.
+- **An agent's provider, model, temperature, top_p and max_tokens were saved but never used.** The provider and model come
+  from the model profile, and the form no longer asks for them. The other three now work, but only once set again:
+  values saved before this change stay ignored, so no agent changes its behaviour by itself.
+- **Members could not choose an agent, and switching one off changed nothing.** New chats offer the active agents
+  (`GET /chat/agents`); a switched-off agent refuses chats and its widget.
+- **Answers were labelled with the agent's typed-in model** instead of the one that answered.
+- **Header values of custom tools (often API keys) were stored and returned as plain text.** They are encrypted with
+  `CONNECTOR_CREDENTIAL_KEYS` and masked. Existing ones are encrypted when the API starts. An older version of the app
+  cannot read them, so after going back to one, enter them again.
+- **Row-level security covered 12 tables and only applied during retrieval.** It now covers every table of a tenant and
+  every API request. CI runs the API tests as the restricted role too.
+- **`VECTOR_STORE_BACKEND=chroma` ignored who may read a document.** It now applies the same rules as pgvector. Chroma is an
+  optional package, which also removes its known vulnerabilities from the default image.
+- **Nobody was told when something broke, and backups stayed on the same disk.** Optional alerts and off-site copies
+  (docs/DEPLOYMENT.md §5). Both need an address from you.
+- **The web server got the whole `.env`, provider keys included**, and a crashed page showed a bare error. Both fixed.
+- **No limit on a workspace's messages.** Platform Settings has `workspace_daily_message_limit` (0 = off, the default).
+
+Still open: `orjson` has published vulnerabilities without a fixed version, so `dependency-audit` keeps failing. This app
+does not import it; LangSmith does, to send traces. A chat model and graph run with tracing off made no `orjson` call, so
+keep `LANGCHAIN_TRACING_V2=false` in production until a fixed version is out.
 
 ---
 

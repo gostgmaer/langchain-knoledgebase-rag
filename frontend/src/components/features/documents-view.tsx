@@ -110,7 +110,7 @@ export function DocumentsView({ basePath }: { basePath: string }) {
                       size="icon"
                       aria-label="Delete"
                       onClick={async () => {
-                        if (!confirm(`Delete "${doc.file_name}"? This removes it from the search index.`)) return;
+                        if (!confirm(`Delete "${doc.file_name}"? The document and the uploaded file are deleted for good.`)) return;
                         try {
                           await deleteDocument.mutateAsync(doc.id);
                           toast.success("Document deleted.");

@@ -1,7 +1,8 @@
 # Container rag setup — builds the packages.knowledge document/RAG stack.
 from __future__ import annotations
 
-import chromadb
+from typing import TYPE_CHECKING
+
 from dependency_injector import containers, providers
 
 from packages.config.loader import settings as app_settings
@@ -22,6 +23,9 @@ from packages.knowledge.vectorstores.manager import VectorStoreManager
 from packages.knowledge.vectorstores.providers.chroma import ChromaVectorStore
 from packages.knowledge.vectorstores.providers.pgvector import PostgresVectorStore
 
+if TYPE_CHECKING:
+    import chromadb
+
 
 def _build_chroma_client() -> chromadb.ClientAPI:
     # HttpClient when a dedicated `chroma run` server is configured — see
@@ -30,6 +34,11 @@ def _build_chroma_client() -> chromadb.ClientAPI:
     # concurrent multi-process access (this app's API server and arq
     # worker are separate processes, both touching the same on-disk
     # directory). Falls back to the embedded client when unset.
+    try:
+        import chromadb
+    except ImportError as exc:
+        raise RuntimeError("VECTOR_STORE_BACKEND=chroma needs the optional chroma package: uv sync --extra chroma") from exc
+
     if app_settings.rag.chroma_server_host and app_settings.rag.chroma_server_port:
         return chromadb.HttpClient(
             host=app_settings.rag.chroma_server_host,
@@ -108,6 +117,7 @@ class RAGContainer(
             ChromaVectorStore,
             client=chroma_client,
             collection_name=app_settings.rag.vector_collection_name,
+            session=repositories.session,
         ),
         pgvector=providers.Factory(
             PostgresVectorStore,

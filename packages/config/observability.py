@@ -29,6 +29,12 @@ class ObservabilitySettings(BaseSettings):
     otel_endpoint: str = Field(default="localhost:4317", alias="OTEL_ENDPOINT")
     otel_service_name: str = Field(default="easydev-ai-platform", alias="OTEL_SERVICE_NAME")
 
+    # Health alerts (packages/application/services/health_alerts.py), off without a webhook URL.
+    alert_webhook_url: str | None = Field(default=None, alias="ALERT_WEBHOOK_URL")
+    alert_api_health_url: str | None = Field(default=None, alias="ALERT_API_HEALTH_URL")
+    alert_backup_dir: str | None = Field(default=None, alias="ALERT_BACKUP_DIR")
+    alert_backup_max_age_hours: int = Field(default=36, alias="ALERT_BACKUP_MAX_AGE_HOURS")
+
     @property
     def active(self) -> bool:
         """Whether tracing should actually be turned on.

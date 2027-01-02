@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   agents,
@@ -10,6 +10,7 @@ import {
   documents,
   featureFlags,
   feedback,
+  memories,
   health,
   knowledgeBases,
   knowledgeSources,
@@ -168,6 +169,36 @@ export function useConversationMessages(id: string | null) {
     queryKey: ["conversation-messages", identity?.tenantId, id],
     queryFn: () => conversations.messages(identity!, id!),
     enabled: !!identity && !!id,
+  });
+}
+
+export function useChatAgents() {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: ["chat-agents", identity?.tenantId],
+    queryFn: () => chat.agents(identity!),
+    enabled: !!identity,
+  });
+}
+
+export function useMemories() {
+  const identity = useIdentity();
+  return useInfiniteQuery({
+    queryKey: ["memories", identity?.tenantId, identity?.userId],
+    queryFn: ({ pageParam }) => memories.list(identity!, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.offset + last.limit < last.total ? last.offset + last.limit : undefined),
+    enabled: !!identity,
+  });
+}
+
+/** Deletes one memory, or every one when called with null. */
+export function useForgetMemory() {
+  const identity = useIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string | null) => (id ? memories.remove(identity!, id) : memories.removeAll(identity!)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["memories", identity?.tenantId] }),
   });
 }
 
@@ -433,7 +464,10 @@ export function useCreateAgent() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateAgentRequest) => agents.create(identity!, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agents", identity?.tenantId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chat-agents", identity?.tenantId] });
+      return queryClient.invalidateQueries({ queryKey: ["agents", identity?.tenantId] });
+    },
   });
 }
 
@@ -442,7 +476,10 @@ export function useUpdateAgent() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateAgentRequest }) => agents.update(identity!, id, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["agents", identity?.tenantId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["chat-agents", identity?.tenantId] });
+      return queryClient.invalidateQueries({ queryKey: ["agents", identity?.tenantId] });
+    },
   });
 }
 

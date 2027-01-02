@@ -12,7 +12,9 @@ from packages.worker.jobs import (
     cleanup_orphaned_chunks_job,
     cleanup_orphaned_scratch_files,
     cleanup_stale_upload_jobs_job,
+    delete_stored_file_job,
     expire_stale_conversations_job,
+    health_alerts_job,
     ingest_document_job,
     purge_expired_logs_job,
     recover_stuck_conversations_job,
@@ -83,6 +85,7 @@ class WorkerSettings:
         recover_stuck_conversations_job,
         purge_expired_logs_job,
         reindex_document_job,
+        delete_stored_file_job,
         # A sync can legitimately run for a long time and handles its own per-document retries, so it gets a long
         # timeout and a single arq attempt; a crashed run is failed by the scheduler's reaper and re-queued.
         func(source_sync_job, timeout=6 * 3600, max_tries=1),
@@ -106,6 +109,7 @@ class WorkerSettings:
         cron(purge_expired_logs_job, hour=5, minute=0),
         # Knowledge sources: queue due scheduled syncs every minute.
         cron(schedule_source_syncs_job, minute=set(range(60)), run_at_startup=False),
+        cron(health_alerts_job, minute=set(range(5, 60, 10))),
         # Durable Execution (docs/mvpRAG.md v2.0) — every 5 minutes,
         # not daily like the sweeps above: this is about detecting a
         # crashed turn promptly, not a nightly cleanup. arq's cron has

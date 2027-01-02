@@ -236,9 +236,15 @@ services:
     env_file:
       - .env
 
-    # The reranker model (~90MB), downloaded once instead of on every deploy.
+    # What the health alerts look at (sent only when ALERT_WEBHOOK_URL is set).
+    environment:
+      ALERT_API_HEALTH_URL: ${ALERT_API_HEALTH_URL:-http://traefik:8000/api/v1/health}
+      ALERT_BACKUP_DIR: /backups
+
     volumes:
+      # The reranker model (~90MB), downloaded once instead of on every deploy.
       - hf-cache:/home/app/.cache/huggingface
+      - backups-data:/backups:ro
 
     secrets: *app-secrets
 
@@ -346,6 +352,35 @@ services:
     networks:
       - backend
 
+  # Copies the dumps to storage outside this server. Off until you choose where: set OFFSITE_TARGET and the
+  # RCLONE_CONFIG_* values (docs/DEPLOYMENT.md §5), then add COMPOSE_PROFILES=offsite to .env. The dumps
+  # hold all customer data, so use a private, encrypted destination.
+  backup_offsite:
+    image: rclone/rclone:1.71
+
+    profiles: ["offsite"]
+
+    restart: always
+
+    entrypoint: ["sh", "/scripts/docker_secrets_entrypoint.sh"]
+    command: ["sh", "/scripts/backup_offsite.sh"]
+
+    environment:
+      OFFSITE_TARGET: ${OFFSITE_TARGET:-}
+      OFFSITE_INTERVAL_SECONDS: ${OFFSITE_INTERVAL_SECONDS:-3600}
+
+    secrets: *app-secrets
+
+    volumes:
+      - ./scripts/backup_offsite.sh:/scripts/backup_offsite.sh:ro
+      - ./scripts/docker_secrets_entrypoint.sh:/scripts/docker_secrets_entrypoint.sh:ro
+      - backups-data:/backups:ro
+
+    logging: *default-logging
+
+    networks:
+      - backend
+
   # v1, deliberately simple: single instance, host port published directly, no Traefik/blue-green
   # yet — the backend's zero-downtime machinery (§7 of docs/DEPLOYMENT.md) took a whole pass of
   # its own to get right, and nothing has asked for that same investment here yet. Revisit once a
@@ -355,8 +390,14 @@ services:
 
     restart: always
 
-    env_file:
-      - .env
+    # Only what the web server reads, never the whole .env (it holds provider keys). A name without a value
+    # takes it from .env, and stays unset when .env has none, so the code's own default applies.
+    environment:
+      - RAG_API_URL
+      - AUTH_GATEWAY_URL
+      - AUTH_GATEWAY_PUBLIC_URL
+      - APP_URL
+      - TRUSTED_PROXY_COUNT
 
     ports:
       - "3000:3000"

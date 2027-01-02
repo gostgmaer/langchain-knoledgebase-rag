@@ -149,8 +149,8 @@ UPGRADES: tuple[str, ...] = (
 )
 
 # Row-level security: defence in depth behind the query-layer tenant filters. The policy applies
-# only once a transaction has said which tenant it serves (`app.tenant_id`, set by retrieval);
-# with it unset - ingestion, workers, migrations - behaviour is unchanged. FORCE makes it apply to
+# only once a transaction has said which tenant it serves (`app.tenant_id`, set for every request of
+# a tenant and by retrieval); with it unset - ingestion, workers, migrations - every row is visible. FORCE makes it apply to
 # the table owner too. NOTE: a PostgreSQL SUPERUSER (and roles with BYPASSRLS) ignores every policy,
 # so enforcement needs the application to connect as an ordinary role (docs/PROVENANCE.md).
 RLS_TABLES = (
@@ -166,22 +166,52 @@ RLS_TABLES = (
     "external_documents",
     "document_access_rules",
     "identity_mappings",
+    "agents",
+    "api_keys",
+    "conversations",
+    "memories",
+    "entities",
+    "entity_mentions",
+    "relationships",
+    "feedback",
+    "knowledge_bases",
+    "prompts",
+    "tools",
+    "upload_jobs",
+    "retrieval_settings",
 )
 
+# Tables without a tenant of their own: a row is visible when its parent is (the parent's policy
+# applies inside the subquery).
+RLS_CHILD_TABLES = {
+    "messages": ("conversation_id", "conversations"),
+    "message_citations": ("message_id", "messages"),
+    "ai_responses": ("message_id", "messages"),
+    "document_versions": ("document_id", "documents"),
+    "prompt_versions": ("prompt_id", "prompts"),
+    "agent_knowledge_bases": ("agent_id", "agents"),
+    "agent_prompts": ("agent_id", "agents"),
+    "agent_tools": ("agent_id", "agents"),
+}
+
+_NO_TENANT = "NULLIF(current_setting('app.tenant_id', true), '') IS NULL"
 _TENANT_MATCH = (
-    "NULLIF(current_setting('app.tenant_id', true), '') IS NULL "
+    f"{_NO_TENANT} "
     "OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 )
 
 
 def rls_statements() -> list[str]:
     statements: list[str] = []
-    for table in RLS_TABLES:
+    conditions = dict.fromkeys(RLS_TABLES, _TENANT_MATCH)
+    for table, (column, parent) in RLS_CHILD_TABLES.items():
+        conditions[table] = f"{_NO_TENANT} OR EXISTS (SELECT 1 FROM {parent} p WHERE p.id = {table}.{column})"
+    for table, condition in conditions.items():
         statements += [
             f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY",
             f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY",
             f"DROP POLICY IF EXISTS tenant_isolation ON {table}",
-            f"CREATE POLICY tenant_isolation ON {table} USING ({_TENANT_MATCH})",
+            f"CREATE POLICY tenant_isolation ON {table} USING ({condition})",
         ]
     return statements
 

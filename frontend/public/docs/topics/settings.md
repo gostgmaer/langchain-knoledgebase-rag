@@ -8,5 +8,7 @@ Everyone's personal account settings, regardless of role:
   administrator has turned them on. Signing in with a provider that confirms your email address
   connects it automatically the first time; **Connect** otherwise opens that provider's own sign-in
   flow, and **Disconnect** removes the link (your password still works afterward).
+- **What the assistant remembers about you** — facts and summaries learned from your chats. Delete
+  one, or all of them. Your chats stay, and something may be learned again from a later chat.
 
 ![Personal settings page](/docs/images/settings-profile.png)

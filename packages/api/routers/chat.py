@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -16,8 +16,10 @@ from packages.api.dependencies import (
     request_scoped_session,
     require_uuid_header,
 )
+from packages.api.middleware.rate_limit import is_rate_limited
 from packages.api.responses import ApiResponse
 from packages.api.schemas.chat import (
+    ChatAgentSchema,
     ChatRequestSchema,
     ChatResponseSchema,
     ChatResumeRequestSchema,
@@ -28,11 +30,13 @@ from packages.api.schemas.chat import (
 from packages.application.dto.chat import ChatRequest, ChatResponse
 from packages.application.exceptions import ConflictError
 from packages.conversation.bootstrap import (
+    DEFAULT_NAME,
     ensure_default_agent,
     ensure_default_conversation,
     ensure_default_model_profile,
 )
 from packages.domain.enums.conversation_status import ConversationStatus
+from packages.domain.models.agent import Agent
 from packages.domain.models.conversation import Conversation
 from packages.infrastructure.container import ApplicationContainer
 from packages.shared.access import set_retrieval_filters, set_retrieval_strategy
@@ -46,6 +50,48 @@ router = APIRouter(
     prefix="/chat",
     tags=["Chat"],
 )
+
+
+SECONDS_PER_DAY = 86_400
+
+
+def _usable(agent: Agent) -> bool:
+    # The default agent always answers: it is what every chat without another choice falls back to.
+    return agent.is_active or agent.name.lower() == DEFAULT_NAME
+
+
+async def _new_chat_agent(container: ApplicationContainer, tenant_id: UUID, agent_id: UUID | None) -> Agent:
+    agents = container.repositories.agent()
+    if agent_id is None:
+        profile = await ensure_default_model_profile(container.repositories.model_profile())
+        return await ensure_default_agent(tenant_id, profile.id, agents)
+    agent = await agents.get(agent_id)
+    if agent is None or agent.tenant_id != tenant_id or not _usable(agent):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    return agent
+
+
+@router.get(
+    "/agents",
+    status_code=status.HTTP_200_OK,
+    response_model=ApiResponse[list[ChatAgentSchema]],
+    summary="Agents to chat with",
+    description="The workspace's active agents, default first. Open to every member; names and descriptions only.",
+)
+async def list_chat_agents(
+    request: Request,
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
+):
+    tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    default = await _new_chat_agent(container, tenant_id, None)
+    rows = await container.repositories.agent().list_by_tenant(tenant_id, limit=200)
+    return ApiResponse(
+        message="Agents retrieved.",
+        data=[
+            ChatAgentSchema(id=a.id, name=a.name, description=a.description, is_default=a.id == default.id)
+            for a in sorted((a for a in rows if _usable(a)), key=lambda a: a.id != default.id)
+        ],
+    )
 
 
 @router.post(
@@ -69,6 +115,14 @@ async def chat(
 
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
     user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
+
+    daily_limit = await container.platform_settings.service().get("workspace_daily_message_limit")
+    if await is_rate_limited("workspace-day", str(tenant_id), daily_limit, window_seconds=SECONDS_PER_DAY):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Your workspace has used all its messages for today. Please try again tomorrow.",
+        )
+
     set_custom_tools(await load_custom_tools(container.repositories.tool(), tenant_id))
     set_enabled_tools(await fetch_enabled_tools(container.feature_flags.service(), tenant_id))
     set_retrieval_strategy(await container.platform_settings.service().get("retrieval_strategy"))
@@ -94,12 +148,10 @@ async def chat(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
 
     if conversation is None:
-        model_profiles = container.repositories.model_profile()
-        agents = container.repositories.agent()
-        profile = await ensure_default_model_profile(model_profiles)
-        agent = await ensure_default_agent(tenant_id, profile.id, agents)
+        agent = await _new_chat_agent(container, tenant_id, payload.agent_id)
+        conversation_id = payload.conversation_id or (uuid4() if payload.agent_id else None)
 
-        if payload.conversation_id is not None:
+        if conversation_id is not None:
             # An explicit conversation_id that doesn't exist yet gets
             # created under that exact ID, rather than 404ing — by
             # request, so a client-generated ID can be used as a
@@ -108,11 +160,11 @@ async def chat(
             try:
                 conversation = await conversations.create(
                     Conversation(
-                        id=payload.conversation_id,
+                        id=conversation_id,
                         tenant_id=tenant_id,
                         agent_id=agent.id,
                         user_id=user_id,
-                        session_id=f"client-{payload.conversation_id}",
+                        session_id=f"client-{conversation_id}",
                         title="New conversation",
                         status=ConversationStatus.ACTIVE,
                     )
@@ -130,10 +182,9 @@ async def chat(
                 # once the winner's transaction commits), so re-fetching
                 # here is safe rather than racy again.
                 await container.database.session().rollback()
-                conversation = await conversations.get(payload.conversation_id)
-                if conversation is None:
-                    raise
-                if not conversation_visible_to(conversation, tenant_id, current_user):
+                conversation = await conversations.get(conversation_id)
+                # None: it belongs to another tenant, which the database itself hides (row-level security).
+                if conversation is None or not conversation_visible_to(conversation, tenant_id, current_user):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found."
                     ) from None
@@ -147,6 +198,11 @@ async def chat(
 
     agents = container.repositories.agent()
     agent = await agents.get(conversation.agent_id)
+    if not _usable(agent):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The agent '{agent.name}' has been switched off. Start a new chat to continue.",
+        )
 
     chat_service = container.chat_service.chat_service()
 
@@ -197,7 +253,7 @@ async def chat(
             if response.pending_approval is not None
             else "Chat completed successfully."
         ),
-        data=_to_response_schema(response, agent.llm_model),
+        data=_to_response_schema(response, response.model or agent.llm_model),
     )
 
 
@@ -262,7 +318,7 @@ async def resume(
             if response.pending_approval is not None
             else "Chat completed successfully."
         ),
-        data=_to_response_schema(response, agent.llm_model),
+        data=_to_response_schema(response, response.model or agent.llm_model),
     )
 
 

@@ -22,7 +22,6 @@ dependencies = [
     "httpx>=0.28.1",
     "langchain>=1.3.14",
     "langchain-anthropic>=1.4.8",
-    "langchain-chroma>=1.1.0",
     "langchain-community>=0.4.2",
     "langchain-core>=1.4.9",
     "langchain-google-genai>=4.2.7",
@@ -42,7 +41,6 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.44.0",
     "opentelemetry-instrumentation-fastapi>=0.65b0",
     "opentelemetry-instrumentation-httpx>=0.65b0",
-    "orjson>=3.11.9",
     "pgvector>=0.4.0",
     "psycopg[binary]>=3.3.4",
     "pydantic>=2.13.4",
@@ -71,6 +69,11 @@ dependencies = [
     "soupsieve>=2.9.0",
     "oauthlib>=4.0.0",
 ]
+
+# Only for VECTOR_STORE_BACKEND=chroma (the default, pgvector, needs nothing extra):
+# `uv sync --extra chroma`, or `docker build --build-arg UV_SYNC_ARGS="--extra chroma"`.
+[project.optional-dependencies]
+chroma = ["chromadb>=1.5.9"]
 
 [dependency-groups]
 dev = [

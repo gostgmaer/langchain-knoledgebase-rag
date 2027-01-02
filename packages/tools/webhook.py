@@ -21,11 +21,13 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from packages.config.loader import settings
+from packages.connectors.credentials import CredentialConfigurationError, CredentialDecryptionError
 from packages.connectors.http import BlockedUrlError, ConnectorHttpError, ResilientHttpClient
 from packages.domain.enums.tool_category import ToolCategory
 from packages.domain.models.tool import Tool
 from packages.infrastructure.repositories.tool import ToolRepository
 from packages.shared.logging import get_logger
+from packages.tools.headers import reveal_headers
 
 logger = get_logger(__name__)
 
@@ -44,7 +46,7 @@ def make_webhook_tool(tool: Tool) -> StructuredTool:
       url (required): the endpoint to call.
       method (optional, default "POST"): "GET" sends `input` as a `?input=` query param;
         anything else POSTs it as a JSON body `{"input": ...}`.
-      headers (optional): a flat string->string dict sent with every call.
+      headers (optional): sent with every call; stored encrypted (packages/tools/headers.py).
 
     Raises ValueError if `configuration.url` is missing — callers should skip registering a
     misconfigured tool rather than let a broken definition reach the LLM.
@@ -54,8 +56,7 @@ def make_webhook_tool(tool: Tool) -> StructuredTool:
         raise ValueError(f"Tool '{tool.name}' (CUSTOM) has no configuration.url to call.")
 
     method = str(tool.configuration.get("method", "POST")).upper()
-    headers = tool.configuration.get("headers")
-    headers = headers if isinstance(headers, dict) else {}
+    headers = reveal_headers(tool.configuration)
     timeout = float(tool.timeout_seconds)
     max_retries = min(tool.retry_count, 5)
     # Anything but a GET may do something (create an order, open a ticket), so it is not sent again
@@ -108,6 +109,6 @@ async def load_custom_tools(tool_repository: ToolRepository, tenant_id: UUID) ->
             continue
         try:
             tools.append(make_webhook_tool(row))
-        except ValueError as exc:
+        except (ValueError, CredentialConfigurationError, CredentialDecryptionError) as exc:
             logger.warning("Skipping misconfigured custom tool", tool=row.slug, error=str(exc))
     return tools

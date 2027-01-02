@@ -10,6 +10,9 @@ Two kinds of tools an agent can call during a conversation:
   parameter, `?input=...`). Every other category is saved as metadata only, for now — useful for
   documenting a capability before it's wired up, but an agent can't actually invoke it.
 
+**Headers** are optional, for example an API key the tool needs. Their values are stored encrypted
+and never shown again; the key icon next to a tool replaces them.
+
 Use the switch next to a definition to take it out of chat for now, or the bin icon to delete it for
 good.
 

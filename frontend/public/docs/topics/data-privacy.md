@@ -1,16 +1,20 @@
 What actually gets stored, in plain terms.
 
-- **Chat and Search queries are never stored as text.** Only a SHA-256 hash of the (normalized)
-  query is kept, in the [Retrieval Log](/docs/retrieval) — enough to tell "this is the same
-  question as before" without anyone, including an administrator, reading back what was asked.
+- **Your chats are stored until you delete them**, so you can come back to them. Deleting one in
+  [Chat](/docs/chat) removes its messages, feedback, search records and everything the assistant
+  learned from it, for good. Its token and cost numbers leave the [Usage](/docs/usage) page too.
+- **What the assistant remembers about you** is listed in [Settings](/docs/settings), where you can
+  delete it. Only you can see that list.
+- **The [Retrieval Log](/docs/retrieval) and [Search](/docs/search) keep no question text**, only a
+  SHA-256 hash of it — enough to tell "this is the same question as before".
 - **Feedback comments are stored as the text you typed**, by design — a thumbs-down comment is
   explicit input meant to be read by whoever reviews it on [Feedback](/docs/feedback) or
   [Analytics](/docs/analytics). This is deliberately different from query storage above.
 - **Source credentials are encrypted at rest.** An API token, app registration secret, or bot
   token entered when connecting a [Knowledge Source](/docs/knowledge-sources) is never shown back
   in plain text after saving.
-- **Deleting a document removes it from the search index**, not just from the list — confirmed
-  before you click it, since it can't be undone from this page. A document superseded by a newer
+- **Deleting a document deletes its search index and the uploaded file**, and cannot be undone. The
+  original of a document from a connected source stays in that source. A document superseded by a newer
   version isn't deleted, just marked superseded; it stays out of search results but its history is
   kept.
 - **Permissions mirror the source, not the other way around.** When a connector supports its own

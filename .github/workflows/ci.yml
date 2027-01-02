@@ -97,6 +97,16 @@ jobs:
       - name: Run API contract tests
         run: uv run pytest tests/api -q
 
+      # Production connects as rag_app, which row-level security applies to; the superuser above ignores it.
+      - name: Run API contract tests again as the restricted database role
+        env:
+          APP_DB_PASSWORD: ci_only_password
+          # The script reads the environment, not .env.
+          MIGRATION_DATABASE_URL: postgresql://my_db_user:my_secure_password@localhost:5432/my_database_name
+        run: |
+          PYTHONPATH=. uv run python scripts/create_app_role.py
+          DATABASE_URL="postgresql://rag_app:${APP_DB_PASSWORD}@localhost:5432/my_database_name" uv run pytest tests/api -q
+
   frontend-test:
     # docs/BUGS.md item 5: zero frontend test coverage existed at all — no test runner, no test
     # files, nothing gating a UI regression. Runs the new Vitest suite (frontend/vitest.config.mts)

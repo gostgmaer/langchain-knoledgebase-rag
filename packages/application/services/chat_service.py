@@ -396,6 +396,7 @@ class ChatService:
             latency_ms=latency_ms,
             tool_calls=tool_calls,
             tool_results=tool_results,
+            answered_by=result.get("answered_by"),
         )
 
         await self._persist_answer_sources(assistant_message, citations, retrieval_id)
@@ -409,6 +410,7 @@ class ChatService:
             user_message_id=user_message.id if user_message else None,
             assistant_message_id=assistant_message.id,
             response=final_message.content,
+            model=(result.get("answered_by") or {}).get("model"),
             citations=citations,
         )
 
@@ -514,6 +516,7 @@ class ChatService:
                 raw_response,
                 usage=usage,
                 latency_ms=latency_ms,
+                answered_by=raw_response.pop("answered_by", None),
             )
 
             enriched = await self._build_citations(
@@ -585,8 +588,7 @@ class ChatService:
             "user_id": conversation.user_id,
             "model_profile_id": agent.model_profile_id,
             "system_prompt": agent.system_prompt,
-            "temperature": float(agent.temperature),
-            "max_tokens": agent.max_tokens,
+            "sampling": agent.sampling,
             "retrieval_enabled": True,
             "tools_enabled": True,
             "stream": stream,
@@ -643,6 +645,7 @@ class ChatService:
             elif event.get("type") == "metadata":
                 raw_response["response_metadata"] = event.get("response_metadata", {})
                 raw_response["additional_kwargs"] = event.get("additional_kwargs", {})
+                raw_response["answered_by"] = {"provider": event.get("provider"), "model": event.get("model")}
             elif event.get("type") == "usage":
                 usage.update(event.get("usage") or {})
             elif event.get("type") == "citations":
@@ -740,14 +743,15 @@ class ChatService:
         latency_ms: int | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
         tool_results: list[dict[str, Any]] | None = None,
+        answered_by: dict[str, str] | None = None,
     ) -> Message:
-        agent = await self._uow.agents.get(conversation.agent_id)
+        provider, model = (answered_by or {}).get("provider"), (answered_by or {}).get("model")
 
         return await self._message_service.create_assistant_message(
             conversation_id=conversation.id,
             content=response,
-            provider=agent.llm_provider if agent else None,
-            model=agent.llm_model if agent else None,
+            provider=provider,
+            model=model,
             raw_response=raw_response,
             usage=usage,
             latency_ms=latency_ms,

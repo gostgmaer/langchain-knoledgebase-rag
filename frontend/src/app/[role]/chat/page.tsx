@@ -10,9 +10,10 @@ import { MessageBubble } from "@/components/chat/message-bubble";
 import { ToolApproval } from "@/components/chat/tool-approval";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useConversationHistory } from "@/hooks/use-conversation-history";
-import { useConversationMessages } from "@/hooks/use-api";
+import { useChatAgents, useConversationMessages } from "@/hooks/use-api";
 import { ApiError, streamChat } from "@/lib/api/client";
 import { chat, conversations } from "@/lib/api/resources";
 import type { ChatFilters, Message, PendingToolCall } from "@/lib/api/types";
@@ -36,7 +37,10 @@ function newId(): string {
 export default function ChatPage() {
   const { session } = useSession();
   const queryClient = useQueryClient();
-  const { entries, touch, remove } = useConversationHistory();
+  const history = useConversationHistory();
+  const { entries } = history;
+  const { data: agents } = useChatAgents();
+  const [agentId, setAgentId] = useState("");
   const [conversationId, setConversationId] = useState<string>(() => newId());
   const [draft, setDraft] = useState("");
   const [pendingUser, setPendingUser] = useState<string | null>(null);
@@ -71,13 +75,15 @@ export default function ChatPage() {
     // duration of the assistant's reply.
     setPendingUser(text);
     setPendingAssistant("");
-    touch(conversationId, text);
+    history.start(conversationId, text);
 
     try {
       await streamChat(
         {
           message: text,
           conversation_id: conversationId,
+          // Only counts for the first message; a chat keeps its agent.
+          ...(messages.length === 0 && agentId && { agent_id: agentId }),
           ...chatFilters(filterType, filterCategory, filterTags, filterSources),
         },
         { tenantId: session.tenantId, userId: session.userId },
@@ -102,6 +108,7 @@ export default function ChatPage() {
       await refreshMessages();
       setPendingUser(null);
       setPendingAssistant(null);
+      void history.refresh();
     }
   }
 
@@ -158,6 +165,14 @@ export default function ChatPage() {
     setPendingAssistant(null);
   }
 
+  async function handleDelete(id: string) {
+    await history.remove(id);
+    if (id === conversationId) handleNewChat();
+    toast.success("Chat deleted.");
+  }
+
+  const isNew = messages.length === 0 && pendingUser === null && !entries.some((e) => e.id === conversationId);
+
   return (
     <div className="flex h-full flex-col md:flex-row">
       <HistoryRail
@@ -165,7 +180,10 @@ export default function ChatPage() {
         activeId={conversationId}
         onSelect={handleSelectConversation}
         onNew={handleNewChat}
-        onRemove={remove}
+        onDelete={handleDelete}
+        hasMore={history.hasMore}
+        loadingMore={history.loadingMore}
+        onLoadMore={() => void history.loadMore()}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-3 md:pt-0 md:pl-6">
@@ -174,6 +192,18 @@ export default function ChatPage() {
           <p className="truncate text-sm text-neutral-500">
             {entries.find((e) => e.id === conversationId)?.preview ?? "New conversation"}
           </p>
+          {isNew && agents && agents.length > 1 && (
+            <label className="mt-2 flex items-center gap-2 text-sm text-neutral-500">
+              Chat with
+              <Select className="h-8 w-56" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.is_default ? "" : a.id}>
+                    {a.is_default && a.name === "default" ? "Standard assistant" : a.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
         </div>
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-900/30">

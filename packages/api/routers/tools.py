@@ -22,9 +22,11 @@ from packages.api.schemas.tool import (
     ToolResponseSchema,
     UpdateToolRequestSchema,
 )
+from packages.connectors.credentials import CredentialConfigurationError
 from packages.domain.enums.tool_status import ToolStatus
 from packages.domain.models.tool import Tool
 from packages.infrastructure.container import ApplicationContainer
+from packages.tools.headers import protect_headers
 
 router = APIRouter(
     prefix="/tool-definitions",
@@ -36,6 +38,18 @@ router = APIRouter(
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return slug or "tool"
+
+
+def _protected(configuration: dict, stored: dict | None = None) -> dict:
+    try:
+        return protect_headers(configuration, stored)
+    except CredentialConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Headers cannot be saved: the server has no valid CONNECTOR_CREDENTIAL_KEYS to encrypt them with.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post(
@@ -76,7 +90,7 @@ async def create_tool(
         description=payload.description,
         category=payload.category,
         provider=payload.provider,
-        configuration=payload.configuration,
+        configuration=_protected(payload.configuration),
         timeout_seconds=payload.timeout_seconds,
         retry_count=payload.retry_count,
         is_active=True,
@@ -178,7 +192,7 @@ async def _own_tool(container: ApplicationContainer, tool_id: UUID, tenant_id: U
     response_model=ApiResponse[ToolResponseSchema],
     dependencies=[Depends(require_permission(Permission.TOOLS_WRITE))],
     summary="Change or switch off a tool definition",
-    description="Updates only the fields sent. `is_active: false` removes the tool from chat from the next message on.",
+    description="Updates only the fields sent. A header value sent back masked keeps the stored one. `is_active: false` removes the tool from chat from the next message on.",
 )
 async def update_tool(
     tool_id: UUID,
@@ -195,6 +209,8 @@ async def update_tool(
         for field, value in payload.model_dump(exclude_unset=True).items()
         if value is not None or field == "description"
     }
+    if "configuration" in changes:
+        changes["configuration"] = _protected(changes["configuration"], tool.configuration)
     for field, value in changes.items():
         setattr(tool, field, value)
     if "is_active" in changes:

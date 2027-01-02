@@ -24,8 +24,11 @@ from packages.api.schemas.agent import (
     CreateAgentRequestSchema,
     UpdateAgentRequestSchema,
 )
+from packages.conversation.bootstrap import DEFAULT_NAME
 from packages.domain.enums.agent_status import AgentStatus
 from packages.domain.models.agent import Agent
+from packages.domain.models.model_profile import ModelProfile
+from packages.infrastructure.ai.config import SAMPLING_FIELDS
 from packages.infrastructure.container import ApplicationContainer
 
 router = APIRouter(
@@ -38,6 +41,22 @@ router = APIRouter(
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return slug or "agent"
+
+
+def _agent_response(agent: Agent, profile: ModelProfile | None) -> AgentResponseSchema:
+    """The agent with the model settings its answers really use: its profile's, plus its own overrides."""
+    response = AgentResponseSchema.model_validate(agent)
+    sampling = agent.sampling
+    response.sampling_overrides = list(sampling)
+    response.is_default = agent.name.lower() == DEFAULT_NAME
+    if profile is not None:
+        response.llm_provider = str(profile.provider).lower()
+        response.llm_model = profile.model
+        response.temperature = float(sampling.get("temperature", profile.temperature))
+        if "top_p" in sampling or profile.top_p is not None:
+            response.top_p = float(sampling.get("top_p", profile.top_p))
+        response.max_tokens = int(sampling.get("max_tokens", profile.max_tokens))
+    return response
 
 
 def _new_widget_public_id() -> str:
@@ -84,15 +103,14 @@ async def create_agent(
         slug=_slugify(payload.name),
         description=payload.description,
         system_prompt=payload.system_prompt,
-        llm_provider=payload.llm_provider,
-        llm_model=payload.llm_model,
+        llm_provider=str(model_profile.provider),
+        llm_model=model_profile.model,
         model_profile_id=payload.model_profile_id,
-        temperature=payload.temperature,
-        top_p=payload.top_p,
-        max_tokens=payload.max_tokens,
         is_active=True,
         status=AgentStatus.ACTIVE,
     )
+    for field in SAMPLING_FIELDS:
+        agent.set_sampling(field, getattr(payload, field))
 
     created = await agents.create(agent)
 
@@ -107,7 +125,7 @@ async def create_agent(
 
     return ApiResponse(
         message="Agent created.",
-        data=AgentResponseSchema.model_validate(created),
+        data=_agent_response(created, model_profile),
     )
 
 
@@ -131,6 +149,8 @@ async def list_agents(
 
     total = await agents.count_by_tenant(tenant_id)
     rows = await agents.list_by_tenant(tenant_id, limit=limit, offset=offset)
+    model_profiles = container.repositories.model_profile()
+    profiles = {pid: await model_profiles.get(pid) for pid in {a.model_profile_id for a in rows}}
 
     return ApiResponse(
         message="Agents retrieved.",
@@ -138,7 +158,7 @@ async def list_agents(
             total=total,
             limit=limit,
             offset=offset,
-            agents=[AgentResponseSchema.model_validate(a) for a in rows],
+            agents=[_agent_response(a, profiles.get(a.model_profile_id)) for a in rows],
         ),
     )
 
@@ -169,7 +189,7 @@ async def get_agent(
 
     return ApiResponse(
         message="Agent retrieved.",
-        data=AgentResponseSchema.model_validate(agent),
+        data=_agent_response(agent, await container.repositories.model_profile().get(agent.model_profile_id)),
     )
 
 
@@ -209,6 +229,18 @@ async def update_agent(
             )
         agent.slug = _slugify(updates["name"])
 
+    # Both come from the model profile; a value sent here never had an effect.
+    updates.pop("llm_provider", None)
+    updates.pop("llm_model", None)
+    if updates.get("model_profile_id", ...) is None:
+        del updates["model_profile_id"]
+
+    if updates.get("is_active") is False and agent.name.lower() == DEFAULT_NAME:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The default agent answers every chat that did not pick another one, so it cannot be deactivated.",
+        )
+
     if "model_profile_id" in updates:
         model_profile = await container.repositories.model_profile().get(updates["model_profile_id"])
         if model_profile is None:
@@ -223,7 +255,10 @@ async def update_agent(
         agent.widget_public_id = _new_widget_public_id()
 
     for field, value in updates.items():
-        setattr(agent, field, value)
+        if field in SAMPLING_FIELDS:
+            agent.set_sampling(field, value)
+        else:
+            setattr(agent, field, value)
 
     updated = await agents.update(agent)
 
@@ -238,7 +273,7 @@ async def update_agent(
 
     return ApiResponse(
         message="Agent updated.",
-        data=AgentResponseSchema.model_validate(updated),
+        data=_agent_response(updated, await container.repositories.model_profile().get(updated.model_profile_id)),
     )
 
 

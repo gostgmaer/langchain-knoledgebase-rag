@@ -1,6 +1,7 @@
 # Router conversations
 from __future__ import annotations
 
+from datetime import UTC
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -17,10 +18,14 @@ from packages.api.responses import ApiResponse
 from packages.api.schemas.conversation import (
     ConversationCreateSchema,
     ConversationHistoryResponseSchema,
+    ConversationListItemSchema,
+    ConversationListResponseSchema,
     ConversationResponseSchema,
     MessageResponseSchema,
     MessageSourceSchema,
 )
+from packages.application.exceptions import ConflictError
+from packages.application.services.conversation_erasure import erase_conversation
 from packages.conversation.bootstrap import (
     ensure_default_agent,
     ensure_default_model_profile,
@@ -79,6 +84,96 @@ async def create_conversation(
         message="Conversation created.",
         data=ConversationResponseSchema.model_validate(created),
     )
+
+
+# Titles this app writes itself; the first question says more.
+_PLACEHOLDER_TITLES = frozenset({"New conversation", "Default conversation"})
+
+
+@router.get(
+    "",
+    status_code=status.HTTP_200_OK,
+    response_model=ApiResponse[ConversationListResponseSchema],
+    summary="List my conversations",
+    description=(
+        "The caller's own conversations, most recent first, whichever device they were started on. "
+        "An administrator gets their own too, not everybody's."
+    ),
+)
+async def list_conversations(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
+):
+    tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
+
+    total, rows = await container.repositories.conversation().list_by_user(
+        tenant_id, user_id, limit=limit, offset=offset
+    )
+
+    return ApiResponse(
+        message="Conversations retrieved.",
+        data=ConversationListResponseSchema(
+            total=total,
+            limit=limit,
+            offset=offset,
+            conversations=[
+                ConversationListItemSchema(
+                    id=row.id,
+                    agent_id=row.agent_id,
+                    title=row.title if row.title and row.title not in _PLACEHOLDER_TITLES else row.first_question,
+                    # Stored as UTC without saying so; a browser would read it as local time.
+                    updated_at=row.updated_at.replace(tzinfo=UTC),
+                )
+                for row in rows
+            ],
+        ),
+    )
+
+
+@router.delete(
+    "/{conversation_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=ApiResponse[None],
+    summary="Delete a conversation for good",
+    description=(
+        "Removes the conversation, its messages, feedback and citations, the assistant's working state, its "
+        "retrieval logs and every memory learned from it. Cannot be undone. Owner or administrator only."
+    ),
+)
+async def delete_conversation(
+    conversation_id: UUID,
+    request: Request,
+    container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
+):
+    tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
+
+    conversation = await container.repositories.conversation().get(conversation_id)
+    if conversation is None or not conversation_visible_to(
+        conversation, tenant_id, getattr(request.state, "current_user", None)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+
+    try:
+        await erase_conversation(
+            container.database.session(), container.graph.checkpointer(), conversation_id
+        )
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    await container.audit().record(
+        tenant_id=tenant_id,
+        actor_id=user_id,
+        action="conversation.deleted",
+        resource_type="conversation",
+        resource_id=conversation_id,
+        detail={"own": conversation.user_id == user_id},
+    )
+
+    return ApiResponse(message="Conversation deleted.")
 
 
 @router.get(
@@ -164,11 +259,9 @@ async def _with_sources(container: ApplicationContainer, history) -> list[Messag
         "were always persisted, but had no HTTP-reachable read path until "
         "this route. Returns a page of messages oldest-first, matching the "
         "order they're fed into the LLM as context.\n\n"
-        "A conversation_id that doesn't exist yet is auto-created (empty) "
-        "under that exact ID rather than 404ing — mirrors POST /chat's own "
-        "auto-create-under-given-ID behavior, since a client is expected to "
-        "generate this ID itself and check its history before ever sending "
-        "a first message."
+        "A conversation_id that doesn't exist yet answers with an empty history "
+        "rather than 404, since a client generates this ID itself and may ask "
+        "before ever sending a first message. Nothing is created by asking."
     ),
 )
 async def get_conversation_history(
@@ -179,7 +272,6 @@ async def get_conversation_history(
     container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
-    user_id = require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
 
     conversations = container.repositories.conversation()
     messages = container.repositories.message()
@@ -189,33 +281,13 @@ async def get_conversation_history(
     # An existing conversation that belongs to another tenant still 404s —
     # distinguishing "doesn't exist" from "exists but isn't yours" would
     # leak whether a given conversation_id is real to a caller who doesn't
-    # own it, and auto-creating under an ID someone else already has isn't
-    # possible anyway.
+    # own it.
     if conversation is not None and not conversation_visible_to(
         conversation, tenant_id, getattr(request.state, "current_user", None)
     ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found.",
-        )
-
-    if conversation is None:
-        model_profiles = container.repositories.model_profile()
-        agents = container.repositories.agent()
-
-        profile = await ensure_default_model_profile(model_profiles)
-        agent = await ensure_default_agent(tenant_id, profile.id, agents)
-
-        conversation = await conversations.create(
-            Conversation(
-                id=conversation_id,
-                tenant_id=tenant_id,
-                agent_id=agent.id,
-                user_id=user_id,
-                session_id=f"client-{conversation_id}",
-                title="New conversation",
-                status=ConversationStatus.ACTIVE,
-            )
         )
 
     total = await messages.count_by_conversation(conversation_id)

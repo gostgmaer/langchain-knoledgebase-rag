@@ -8,6 +8,7 @@ import re
 
 from langgraph.config import get_stream_writer
 
+from packages.application.services.model_profile_service import ModelProfileService
 from packages.chat.chat_service import LLMChatService
 from packages.chat.request import LLMChatRequest
 from packages.chat.response import LLMChatResponse
@@ -64,9 +65,11 @@ class WriterNode:
         self,
         chat_service: LLMChatService,
         prompt_builder: PromptBuilder,
+        model_profile_service: ModelProfileService,
     ) -> None:
         self._chat = chat_service
         self._builder = prompt_builder
+        self._model_profiles = model_profile_service
 
     async def __call__(
         self,
@@ -124,6 +127,9 @@ class WriterNode:
             conversation_id=state["conversation_id"],
             messages=prompt,
             tools=[],
+            llm_config=await self._model_profiles.resolve_for_agent(
+                state.get("model_profile_id"), state.get("sampling")
+            ),
         )
 
         if state.get("stream"):
@@ -136,6 +142,7 @@ class WriterNode:
 
         state["messages"].append(response.message)
         state["usage"] = response.usage or {}
+        state["answered_by"] = {"provider": response.provider, "model": response.model}
         state["citations"] = citations
         state["context"] = synthesis_context
 
@@ -152,6 +159,7 @@ class WriterNode:
 
         writer = get_stream_writer()
         final = None
+        provider, model = self._chat.identify(request)
 
         async for chunk in self._chat.astream(request):
             writer({"type": "token", "content": normalize_message_content(chunk.content)})
@@ -162,6 +170,8 @@ class WriterNode:
                 "type": "metadata",
                 "response_metadata": getattr(final, "response_metadata", None) or {},
                 "additional_kwargs": getattr(final, "additional_kwargs", None) or {},
+                "provider": provider,
+                "model": model,
             }
         )
         writer(
@@ -181,4 +191,6 @@ class WriterNode:
         return LLMChatResponse(
             message=final,
             usage=getattr(final, "usage_metadata", None) or {},
+            provider=provider,
+            model=model,
         )

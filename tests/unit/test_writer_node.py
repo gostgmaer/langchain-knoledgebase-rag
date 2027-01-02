@@ -41,10 +41,18 @@ class _FakeLLMChatService:
         self.received_requests.append(request)
         return self._response
 
+    def identify(self, request):
+        return ("google", "gemini-test")
+
     async def astream(self, request):
         self.received_requests.append(request)
         for piece in self._chunks:
             yield AIMessageChunk(content=piece)
+
+
+class _FakeModelProfiles:
+    async def resolve_for_agent(self, model_profile_id, sampling=None):
+        return None
 
 
 def _findings() -> list[ResearchFinding]:
@@ -78,7 +86,7 @@ async def test_output_satisfies_the_messages_usage_citations_contract():
         usage={"input_tokens": 10, "output_tokens": 5},
     )
     chat_service = _FakeLLMChatService(response)
-    node = WriterNode(chat_service, _prompt_builder())
+    node = WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())
 
     result = await node(_state())
 
@@ -91,7 +99,7 @@ async def test_output_satisfies_the_messages_usage_citations_contract():
 async def test_no_tools_are_bound_for_pure_synthesis():
     response = LLMChatResponse(message=AIMessage(content="synthesized"))
     chat_service = _FakeLLMChatService(response)
-    node = WriterNode(chat_service, _prompt_builder())
+    node = WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())
 
     await node(_state())
 
@@ -102,7 +110,7 @@ async def test_no_tools_are_bound_for_pure_synthesis():
 async def test_citations_are_flattened_across_every_finding():
     response = LLMChatResponse(message=AIMessage(content="synthesized"))
     chat_service = _FakeLLMChatService(response)
-    node = WriterNode(chat_service, _prompt_builder())
+    node = WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())
 
     findings = _findings()
     state = _state()
@@ -142,7 +150,7 @@ async def test_the_same_chunk_cited_by_two_sub_questions_is_deduped_keeping_the_
 
     response = LLMChatResponse(message=AIMessage(content="synthesized"))
     chat_service = _FakeLLMChatService(response)
-    node = WriterNode(chat_service, _prompt_builder())
+    node = WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())
 
     state = _state()
     state["research_findings"] = findings
@@ -170,7 +178,7 @@ async def test_a_streaming_turn_pushes_tokens_instead_of_discarding_the_answer(m
 
     response = LLMChatResponse(message=AIMessage(content="unused in the streaming path"))
     chat_service = _FakeLLMChatService(response, chunks=["A says X is fast; ", "B says X is reliable."])
-    node = WriterNode(chat_service, _prompt_builder())
+    node = WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())
 
     state = _state()
     state["stream"] = True
@@ -199,7 +207,7 @@ async def test_each_findings_markers_point_at_its_own_source_in_the_answers_list
         ResearchFinding(sub_question="Leave?", finding="22 weeks [1, 2]. Made up [9].", citations=[handbook, shared]),
     ]
 
-    result = await WriterNode(chat_service, _prompt_builder())(state)
+    result = await WriterNode(chat_service, _prompt_builder(), _FakeModelProfiles())(state)
 
     assert [c.chunk_id for c in result["citations"]] == [shared.chunk_id, guide.chunk_id, handbook.chunk_id]
     prompt = chat_service.received_requests[0].messages[0].content

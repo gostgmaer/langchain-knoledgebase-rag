@@ -4,8 +4,11 @@ import type {
   AgentListResponse,
   AgentWidgetRotateResponse,
   AnalyticsSummary,
+  ChatAgent,
   ChatResponseData,
   Conversation,
+  ConversationListResponse,
+  MemoryListResponse,
   CreateAgentRequest,
   UpdateAgentRequest,
   CreateFeatureFlagRequest,
@@ -121,6 +124,7 @@ export const apiKeys = {
 // ---------------------------------------------------------------
 
 export const chat = {
+  agents: (identity: Identity) => apiFetch<ChatAgent[]>("/chat/agents", identity),
   send: (
     identity: Identity,
     payload: { message: string; conversation_id?: string },
@@ -130,7 +134,19 @@ export const chat = {
     apiFetch<ChatResponseData>(`/chat/${conversationId}/resume`, identity, { method: "POST", body: { approved } }),
 };
 
+export const memories = {
+  list: (identity: Identity, offset = 0) =>
+    apiFetch<MemoryListResponse>("/memories", identity, { query: { limit: 50, offset } }),
+  remove: (identity: Identity, id: string) =>
+    apiFetch<{ deleted: number }>(`/memories/${id}`, identity, { method: "DELETE" }),
+  removeAll: (identity: Identity) => apiFetch<{ deleted: number }>("/memories", identity, { method: "DELETE" }),
+};
+
 export const conversations = {
+  list: (identity: Identity, offset = 0) =>
+    apiFetch<ConversationListResponse>("/conversations", identity, { query: { limit: 50, offset } }),
+  remove: (identity: Identity, id: string) =>
+    apiFetch<null>(`/conversations/${id}`, identity, { method: "DELETE" }),
   create: (identity: Identity, body: { conversation_id?: string } = {}) =>
     apiFetch<Conversation>("/conversations", identity, { method: "POST", body }),
   get: (identity: Identity, id: string) =>

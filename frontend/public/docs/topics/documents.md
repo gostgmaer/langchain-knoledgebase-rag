@@ -9,7 +9,7 @@ where it came from (a knowledge source name, if it wasn't a direct upload), **ad
 visibility when restricted, **public** when the website chat may use it too, document type/category/tags, processing **status**, chunking strategy,
 chunk count, whether this is the **current** version or a **superseded** one, size, and when it was
 uploaded. Re-uploading the same document creates a new version rather than silently overwriting the
-old one — the version history icon jumps straight to it. **Delete** removes a document from the
-search index entirely, after a confirmation.
+old one — the version history icon jumps straight to it. **Delete** removes a document
+and its uploaded file for good, after a confirmation.
 
 ![Documents list with upload in progress](/docs/images/documents-list.png)

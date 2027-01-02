@@ -50,6 +50,40 @@ export interface Conversation {
   updated_at: string;
 }
 
+/** One of the caller's own chats, for the history list. */
+export interface ConversationListItem {
+  id: string;
+  agent_id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface ConversationListResponse extends Page<ConversationListItem> {
+  conversations: ConversationListItem[];
+}
+
+/** An agent a member can pick for a new chat. */
+export interface ChatAgent {
+  id: string;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+}
+
+/** One thing the assistant remembers about the caller. */
+export interface Memory {
+  id: string;
+  type: string;
+  content: string;
+  conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryListResponse extends Page<Memory> {
+  memories: Memory[];
+}
+
 export interface Message {
   sources?: MessageSource[];
   id: string;
@@ -321,6 +355,10 @@ export interface Agent {
   temperature: number;
   top_p: number;
   max_tokens: number;
+  /** Which of temperature, top_p and max_tokens the agent sets itself; the rest show the profile's value. */
+  sampling_overrides: string[];
+  /** The agent that answers chats where nobody picked one; it cannot be switched off. */
+  is_default: boolean;
   is_active: boolean;
   status: string;
   widget_enabled: boolean;
@@ -336,24 +374,21 @@ export interface CreateAgentRequest {
   name: string;
   description?: string | null;
   system_prompt: string;
-  llm_provider: string;
-  llm_model: string;
   model_profile_id: string;
-  temperature?: number;
-  top_p?: number;
-  max_tokens?: number;
+  /** null = use the model profile's value. */
+  temperature?: number | null;
+  top_p?: number | null;
+  max_tokens?: number | null;
 }
 
 export interface UpdateAgentRequest {
   name?: string;
   description?: string | null;
   system_prompt?: string;
-  llm_provider?: string;
-  llm_model?: string;
   model_profile_id?: string;
-  temperature?: number;
-  top_p?: number;
-  max_tokens?: number;
+  temperature?: number | null;
+  top_p?: number | null;
+  max_tokens?: number | null;
   is_active?: boolean;
   widget_enabled?: boolean;
   widget_allowed_origins?: string[];

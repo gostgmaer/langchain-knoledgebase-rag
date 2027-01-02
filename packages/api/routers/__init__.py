@@ -16,6 +16,7 @@ from packages.api.routers.health import router as health_router
 from packages.api.routers.knowledge_bases import router as knowledge_base_router
 from packages.api.routers.knowledge_sources import router as knowledge_sources_router
 from packages.api.routers.knowledge_sources import webhook_router as source_webhook_router
+from packages.api.routers.memories import router as memory_router
 from packages.api.routers.metrics import router as metrics_router
 from packages.api.routers.models import router as model_router
 from packages.api.routers.observability import router as observability_router
@@ -46,6 +47,7 @@ api_router.include_router(health_router)
 api_router.include_router(auth_router)
 api_router.include_router(chat_router)
 api_router.include_router(conversation_router)
+api_router.include_router(memory_router)
 api_router.include_router(document_router)
 api_router.include_router(knowledge_base_router)
 api_router.include_router(search_router)

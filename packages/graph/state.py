@@ -81,8 +81,10 @@ class GraphState(TypedDict, total=False):
 
     model_profile_id: UUID
     system_prompt: str
-    temperature: float
-    max_tokens: int
+    sampling: dict[str, float | int]
+    """The agent's own temperature/top_p/max_tokens, if it sets any (Agent.sampling)."""
+    answered_by: dict[str, str]
+    """{"provider", "model"} that wrote this turn's answer, for usage records."""
     #
     # RAG
     #

@@ -145,10 +145,10 @@ exists yet, so no accuracy improvement is claimed.
 * **Conversation ownership**: a conversation is visible only in its own tenant and, within it, to its owner or an
   administrator (`conversation_visible_to`). Everyone else gets 404 (the id's existence is not revealed). This also
   closes a hole where `POST /chat` with another tenant's `conversation_id` was not tenant-checked.
-* **Row-level security**: policies on `documents`, `document_chunks`, `embeddings`, `retrieval_logs`,
-  `retrieval_result_logs`, `audit_events` restrict rows to `app.tenant_id`, which retrieval sets per transaction
-  (`set_config(..., true)`). With it unset (ingestion, workers, migrations) the policy is inactive, so nothing
-  else changes. **A PostgreSQL superuser and any `BYPASSRLS` role ignore policies**: in the local compose stack
+* **Row-level security**: every table that belongs to a tenant has a policy (`RLS_TABLES` and `RLS_CHILD_TABLES` in
+  `infrastructure/database/upgrades.py`) that shows only rows of `app.tenant_id`. Each API request names its tenant at
+  the start of every transaction (`scope_to_tenant`), and retrieval does so in worker jobs too. With it unset (ingestion,
+  other worker jobs, sign-in) every row is visible. **A PostgreSQL superuser and any `BYPASSRLS` role ignore policies**: in the local compose stack
   the application connects as a superuser, so RLS is *not enforced there*. In production connect as an ordinary
   role (own the tables with a migration role, run the app as a different one). Proven with an ordinary role in
   `tests/integration/test_row_level_security.py`.

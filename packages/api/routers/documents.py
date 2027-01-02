@@ -37,6 +37,7 @@ from packages.api.schemas.document import (
 )
 from packages.application.services.ingestion_audit import audit_ingestion
 from packages.application.services.reindex import run_reindex
+from packages.application.services.stored_files import delete_stored_file_in_process, has_stored_file
 from packages.config.loader import settings
 from packages.conversation.bootstrap import ensure_default_model_profile
 from packages.domain.enums.document_status import DocumentStatus
@@ -771,15 +772,14 @@ async def update_document(
     dependencies=[Depends(require_permission(Permission.DOCUMENTS_DELETE))],
     summary="Delete a document",
     description=(
-        "Deletes a document's chunks from the vector store and its "
-        "bookkeeping row from Postgres. Does not delete the underlying "
-        "file from the Upload Service — this only removes it from the "
-        "knowledge base's search index."
+        "Deletes the document, its indexed chunks and, shortly after, the original uploaded file. "
+        "The original of a document from a connected source stays in that source."
     ),
 )
 async def delete_document(
     document_id: UUID,
     request: Request,
+    background_tasks: BackgroundTasks,
     container: ApplicationContainer = Depends(get_scoped_container, scope="function"),
 ):
     tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
@@ -808,7 +808,27 @@ async def delete_document(
         detail={"file_name": document.file_name},
     )
 
+    if has_stored_file(document.file_id):
+        # Saved first: the file is only removed once no document refers to it any more.
+        await container.database.session().commit()
+        owner = document.uploaded_by or require_uuid_header(request, "X-User-ID", default=DEFAULT_USER_ID)
+        await _queue_file_deletion(container, background_tasks, document.file_id, tenant_id, owner)
+
     return ApiResponse(message="Document deleted.")
+
+
+async def _queue_file_deletion(
+    container: ApplicationContainer, background_tasks: BackgroundTasks, file_id: str, tenant_id: UUID, user_id: UUID
+) -> None:
+    """On the worker, which retries; without a queue, one attempt after the response."""
+    pool = container.queue.pool()
+    if pool is not None:
+        try:
+            await pool.enqueue_job("delete_stored_file_job", file_id, str(tenant_id), str(user_id))
+            return
+        except (RedisError, OSError) as exc:
+            logger.warning("Job queue unreachable, deleting the stored file in-process", error=str(exc))
+    background_tasks.add_task(delete_stored_file_in_process, container, file_id, tenant_id, user_id)
 
 
 async def _ingest_in_background(

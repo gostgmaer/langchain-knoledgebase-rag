@@ -45,6 +45,9 @@ RUN pip install --no-cache-dir uv
 
 COPY pyproject.toml uv.lock ./
 
+# Optional extras, e.g. --build-arg UV_SYNC_ARGS="--extra chroma".
+ARG UV_SYNC_ARGS=""
+
 # Cache mount persists uv's download/wheel cache across separate
 # `docker build` invocations (BuildKit keeps it on the host, outside
 # any image layer) — without it, every single build re-downloaded
@@ -57,7 +60,8 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync \
     --locked \
-    --no-dev
+    --no-dev \
+    $UV_SYNC_ARGS
 
 # tiktoken downloads this file on import, so without it in the image a network
 # blip at start stops the API and worker from starting at all.

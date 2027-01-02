@@ -163,10 +163,26 @@ ran a disposable instance of the sidecar (15s interval) against the real dev dat
 compose network, confirmed a real 2.8MB dump landed on schedule, and confirmed it's genuinely
 restorable (`pg_restore --list` — 313 real TOC entries).
 
-**Still a real, open gap**: `backups-data` is a volume on the same host as `postgres-data` — this
-does not by itself survive that host's disk failing. Shipping dumps off-host (S3/a remote volume/
-an rsync step) is a genuine operational decision for wherever this actually deploys, not something
-to guess at from this repo alone.
+`backups-data` is on the same host as `postgres-data`, so it does not survive that host's disk failing. Set up the copy
+below before you rely on it.
+
+### A copy outside this server
+
+The `backup_offsite` service copies new dumps to any storage [rclone](https://rclone.org) supports. It is off until you
+choose where. The dumps hold all customer data: use a private destination with encryption.
+
+1. In `.env`: `OFFSITE_TARGET=offsite:<bucket>/<folder>` and `COMPOSE_PROFILES=offsite`.
+2. In `secrets/app.env`: the destination's settings as rclone variables, for S3-style storage
+   `RCLONE_CONFIG_OFFSITE_TYPE=s3`, `RCLONE_CONFIG_OFFSITE_PROVIDER`, `RCLONE_CONFIG_OFFSITE_ENDPOINT`,
+   `RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID` and `RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY`.
+3. Set how long copies are kept with the storage's own lifecycle rule: the service only ever adds files.
+
+### Alerts
+
+Set `ALERT_WEBHOOK_URL` in `secrets/app.env` (a Slack incoming webhook, or anything that accepts `{"text": "..."}`) and the
+worker reports, every 10 minutes and once per problem: the API or its database/Redis being unhealthy, no backup within 36
+hours, failed uploads and failed syncs. Messages hold counts only. The worker cannot report that the whole server is
+down: point an outside uptime monitor at `/api/v1/health` for that.
 
 ## 6. Building and deploying the production image
 

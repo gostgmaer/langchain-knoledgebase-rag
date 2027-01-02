@@ -14,14 +14,14 @@ from packages.api.exception_handlers import http_exception_handler
 from packages.api.routers import documents, widget
 from packages.api.schemas.widget import WidgetChatRequestSchema
 from packages.knowledge.vectorstores.providers.chroma import ChromaVectorStore
-from packages.knowledge.vectorstores.schema import SearchFilter
+from packages.knowledge.vectorstores.schema import SearchFilter, SearchOptions
 from packages.shared.access import set_can_read_restricted, set_user
 
 ORIGIN = "https://shop.example.test"
 
 
 def _setup(monkeypatch, *, limited: tuple[str, ...] = ()):
-    agent = SimpleNamespace(id=uuid4(), tenant_id=uuid4(), widget_enabled=True, widget_allowed_origins=[ORIGIN])
+    agent = SimpleNamespace(id=uuid4(), tenant_id=uuid4(), widget_enabled=True, is_active=True, widget_allowed_origins=[ORIGIN])
     seen: dict = {"limits": []}
 
     async def chat(request):
@@ -34,6 +34,9 @@ def _setup(monkeypatch, *, limited: tuple[str, ...] = ()):
         return name in limited
 
     container = MagicMock()
+    session = AsyncMock(info={})
+    session.in_transaction = lambda: True
+    container.database.session.return_value = session
     container.repositories.agent().get_by_widget_public_id = AsyncMock(return_value=agent)
     container.repositories.conversation().get = AsyncMock(return_value=None)
     container.feature_flags.service().get_effective = AsyncMock(return_value=True)
@@ -101,13 +104,45 @@ async def test_limits_count_each_visitor_and_the_whole_widget(monkeypatch):
     assert "request" not in seen
 
 
+def _chroma(readable, *, chunks: int = 40):
+    """A store holding `chunks` chunks, one document each; Postgres says which documents may be read."""
+    documents = [uuid4() for _ in range(chunks)]
+    tenant = uuid4()
+    metadatas = [{"tenant_id": str(tenant), "document_id": str(d)} for d in documents]
+    ids = [str(uuid4()) for _ in documents]
+    client = MagicMock()
+    collection = client.get_or_create_collection.return_value
+    collection.query.side_effect = lambda n_results, **_: {
+        "ids": [ids[:n_results]],
+        "metadatas": [metadatas[:n_results]],
+        "distances": [[0.1] * min(n_results, chunks)],
+        "documents": [["text"] * min(n_results, chunks)],
+    }
+    collection.get.return_value = {"ids": ids, "metadatas": metadatas, "documents": ["text"] * chunks}
+    allowed = {documents[i] for i in readable}
+    session = AsyncMock()
+    session.scalars = AsyncMock(return_value=allowed)
+    store = ChromaVectorStore(client, "c", session)
+    return store, session, allowed, SearchFilter(tenant_id=tenant, model_profile_id=uuid4(), public_only=True)
+
+
 @pytest.mark.asyncio
-async def test_chroma_gives_a_visitor_nothing():
-    store = ChromaVectorStore(MagicMock(), "c")
-    filters = SearchFilter(tenant_id=uuid4(), model_profile_id=uuid4(), public_only=True)
+async def test_chroma_returns_only_documents_the_caller_may_read():
+    store, session, allowed, filters = _chroma(readable=[3, 30])
+
+    found = await store.similarity_search([0.1], filters=filters, options=SearchOptions(limit=2))
+
+    assert {r.chunk.document_id for r in found} == allowed  # looked past the 2 nearest, which are not public
+    assert {r.chunk.document_id for r in await store.list_chunks(filters=filters)} == allowed
+    sql = str(session.scalars.await_args.args[0])
+    assert "documents.visibility =" in sql and "documents.tenant_id =" in sql
+
+
+@pytest.mark.asyncio
+async def test_chroma_returns_nothing_when_nothing_may_be_read():
+    store, _, _, filters = _chroma(readable=[])
     assert await store.similarity_search([0.1], filters=filters) == []
     assert await store.list_chunks(filters=filters) == []
-    store.collection.query.assert_not_called()
 
 
 def test_only_an_administrator_can_make_a_document_public():

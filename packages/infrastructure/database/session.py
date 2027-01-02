@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import contextvars
+from uuid import UUID
 
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
 )
+from sqlalchemy.orm import Session
 
 
 def create_session_factory(
@@ -18,6 +21,27 @@ def create_session_factory(
         autoflush=False,
         expire_on_commit=False,
     )
+
+
+_TENANT_KEY = "tenant_id"
+_NAME_TENANT = text("SELECT set_config('app.tenant_id', :tenant, true)")
+
+
+@event.listens_for(Session, "after_begin")
+def _name_tenant(session, _transaction, connection) -> None:
+    # The setting ends with its transaction, and one request may commit several times.
+    if tenant := session.info.get(_TENANT_KEY):
+        connection.execute(_NAME_TENANT, {"tenant": tenant})
+
+
+async def scope_to_tenant(session: AsyncSession, tenant_id: UUID) -> None:
+    """
+    From here on the database itself hides other tenants' rows from this session (the policies in
+    upgrades.py). Sessions that serve no single tenant (worker jobs, sign-in) are left unscoped.
+    """
+    session.info[_TENANT_KEY] = str(tenant_id)
+    if session.in_transaction():
+        await session.execute(_NAME_TENANT, {"tenant": str(tenant_id)})
 
 
 # Holds the current request/job's session so every repository resolved

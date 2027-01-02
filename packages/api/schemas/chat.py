@@ -35,6 +35,14 @@ class ChatRequestSchema(BaseModel):
         ),
     )
 
+    agent_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Which agent answers a NEW conversation (see GET /chat/agents). Omit for the default agent. "
+            "A conversation keeps the agent it started with, so this is ignored afterwards."
+        ),
+    )
+
     message: str = Field(
         min_length=1,
         max_length=10000,
@@ -47,6 +55,19 @@ class ChatRequestSchema(BaseModel):
         default=None,
         description="Restrict retrieval to documents with this metadata (applied inside the search).",
     )
+
+
+class ChatAgentSchema(BaseModel):
+    """An agent a member can pick for a new chat."""
+
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
+
+    id: UUID
+    name: str
+    description: str | None
+    is_default: bool = False
 
 
 class CitationSchema(BaseModel):

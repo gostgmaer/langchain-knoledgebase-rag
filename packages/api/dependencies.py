@@ -9,11 +9,12 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.api.middleware.authentication import AuthenticationMiddleware
 from packages.config.loader import settings
 from packages.graph.manager import GraphManager
 from packages.infrastructure.ai.manager import LLMManager
 from packages.infrastructure.container import ApplicationContainer
-from packages.infrastructure.database.session import current_session
+from packages.infrastructure.database.session import current_session, scope_to_tenant
 from packages.memory.manager import MemoryManager
 from packages.sdk.iam.models import CurrentUser
 from packages.tools.manager import ToolManager
@@ -52,6 +53,7 @@ async def get_db_session(
 @asynccontextmanager
 async def request_scoped_session(
     container: ApplicationContainer,
+    tenant_id: UUID | None = None,
 ) -> AsyncIterator[AsyncSession]:
     """
     Opens one session for the lifetime of a single request and binds it
@@ -75,10 +77,14 @@ async def request_scoped_session(
     only flush(), never commit() — that's correct for them, since several
     repository calls in one request should share one transaction; this is
     the actual transaction boundary.
+
+    With `tenant_id`, the database hides every other tenant's rows from the session.
     """
     session = container.database.session()
     token = current_session.set(session)
     try:
+        if tenant_id is not None:
+            await scope_to_tenant(session, tenant_id)
         yield session
         await session.commit()
     except Exception:
@@ -101,14 +107,21 @@ async def request_scoped_session(
 
 
 async def get_scoped_container(
+    request: Request,
     container: ApplicationContainer = Depends(get_container),
 ) -> AsyncIterator[ApplicationContainer]:
     """
     Use as `Depends(get_scoped_container, scope="function")`. FastAPI's default scope runs the code
     after `yield` (the commit) once the response has been sent: the client could be told a change
     succeeded before it was saved, or although saving it then failed.
+
+    The session is tied to the caller's tenant, except on routes open without a token (website chat,
+    webhooks): those find out which tenant they serve from the row they look up.
     """
-    async with request_scoped_session(container):
+    tenant_id = None
+    if not AuthenticationMiddleware.is_public(request):
+        tenant_id = require_uuid_header(request, "X-Tenant-ID", default=DEFAULT_TENANT_ID)
+    async with request_scoped_session(container, tenant_id):
         yield container
 
 

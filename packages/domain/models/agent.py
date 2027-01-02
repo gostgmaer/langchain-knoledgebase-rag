@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from packages.domain.models.agent_tool import AgentTool
     from packages.domain.models.conversation import Conversation
 
+# metadata key: which sampling fields an administrator set on the agent itself.
+SAMPLING_KEY = "sampling_overrides"
+
 
 class Agent(BaseModel):
     """AI Agent."""
@@ -107,6 +110,30 @@ class Agent(BaseModel):
         default=dict,
         nullable=False,
     )
+
+    @property
+    def sampling(self) -> dict[str, float | int]:
+        """
+        The temperature/top_p/max_tokens this agent sets itself; the model profile decides the rest.
+        The columns alone cannot say so: they always held a value, which for a long time did nothing.
+        """
+        chosen = (self.metadata_ or {}).get(SAMPLING_KEY) or []
+        return {
+            field: int(getattr(self, field)) if field == "max_tokens" else float(getattr(self, field))
+            for field in ("temperature", "top_p", "max_tokens")
+            if field in chosen
+        }
+
+    def set_sampling(self, field: str, value: float | int | None) -> None:
+        """Sets one of them; None goes back to the model profile's value."""
+        chosen = set((self.metadata_ or {}).get(SAMPLING_KEY) or [])
+        if value is None:
+            chosen.discard(field)
+        else:
+            setattr(self, field, value)
+            chosen.add(field)
+        # A new dict: SQLAlchemy does not notice a change inside a JSON value.
+        self.metadata_ = {**(self.metadata_ or {}), SAMPLING_KEY: sorted(chosen)}
 
     # Public embeddable chat widget (docs/BUGS.md item 37). `widget_public_id` is NOT a secret —
     # it is meant to sit in a customer's public page source, the same trust model as a Stripe
