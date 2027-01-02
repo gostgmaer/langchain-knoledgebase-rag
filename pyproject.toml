@@ -41,7 +41,6 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.44.0",
     "opentelemetry-instrumentation-fastapi>=0.65b0",
     "opentelemetry-instrumentation-httpx>=0.65b0",
-    "orjson>=3.11.9",
     "pgvector>=0.4.0",
     "psycopg[binary]>=3.3.4",
     "pydantic>=2.13.4",

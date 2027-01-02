@@ -2710,7 +2710,9 @@ the reranker's CPU use is the limit. AI calls for one simple question: 4 -> 2.
 - **The web server got the whole `.env`, provider keys included**, and a crashed page showed a bare error. Both fixed.
 - **No limit on a workspace's messages.** Platform Settings has `workspace_daily_message_limit` (0 = off, the default).
 
-Still open: `orjson` has published vulnerabilities without a fixed version, so `dependency-audit` keeps failing.
+Still open: `orjson` has published vulnerabilities without a fixed version, so `dependency-audit` keeps failing. This app
+does not import it; LangSmith does, to send traces. A chat model and graph run with tracing off made no `orjson` call, so
+keep `LANGCHAIN_TRACING_V2=false` in production until a fixed version is out.
 
 ---
 
