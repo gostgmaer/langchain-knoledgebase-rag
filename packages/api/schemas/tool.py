@@ -4,9 +4,10 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from packages.domain.enums.tool_category import ToolCategory
+from packages.tools.headers import masked_configuration
 
 
 class CreateToolRequestSchema(BaseModel):
@@ -84,6 +85,11 @@ class ToolResponseSchema(BaseModel):
     retry_count: int
     is_active: bool
     status: str
+
+    @field_validator("configuration")
+    @classmethod
+    def _hide_header_values(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return masked_configuration(value)
 
 
 class ToolListResponseSchema(BaseModel):

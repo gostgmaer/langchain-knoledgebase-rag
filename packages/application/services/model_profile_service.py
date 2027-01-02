@@ -8,7 +8,12 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from packages.domain.enums.model_status import ModelStatus
-from packages.infrastructure.ai.config import LLMConfig, build_llm_config_from_profile
+from packages.infrastructure.ai.config import (
+    LLMConfig,
+    build_llm_config_from_profile,
+    get_default_llm_config,
+    with_sampling,
+)
 from packages.infrastructure.repositories.model_profile import ModelProfileRepository
 
 _CACHE_TTL_SECONDS = 30.0
@@ -61,6 +66,17 @@ class ModelProfileService:
 
         self._cache[model_profile_id] = (result, time.monotonic())
         return result
+
+    async def resolve_for_agent(
+        self,
+        model_profile_id: UUID | None,
+        sampling: dict[str, float | int] | None,
+    ) -> LLMConfig | None:
+        """`resolve_llm_config`, with the agent's own temperature/top_p/max_tokens on top."""
+        config = await self.resolve_llm_config(model_profile_id)
+        if not sampling:
+            return config
+        return with_sampling(config or get_default_llm_config(), sampling)
 
     def invalidate(self, model_profile_id: UUID) -> None:
         """Called after an admin edits a profile so the next chat turn doesn't serve a stale

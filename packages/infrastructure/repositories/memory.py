@@ -66,6 +66,25 @@ class MemoryRepository(BaseRepository[Memory]):
         results = await self.scalars(stmt)
         return results[0] if results else None
 
+    async def list_by_user(
+        self, tenant_id: UUID, user_id: UUID, *, limit: int = 50, offset: int = 0
+    ) -> tuple[int, list[Memory]]:
+        """(total, page) of what is remembered about one user, newest first."""
+        mine = (Memory.tenant_id == tenant_id, Memory.user_id == user_id)
+        total = await self.session.scalar(select(func.count()).select_from(Memory).where(*mine))
+        rows = await self.scalars(
+            select(Memory).where(*mine).order_by(Memory.updated_at.desc(), Memory.id).offset(offset).limit(limit)
+        )
+        return int(total or 0), rows
+
+    async def delete_for_user(self, tenant_id: UUID, user_id: UUID, memory_id: UUID | None = None) -> int:
+        """Deletes one of a user's memories, or all of them. Returns how many were deleted."""
+        stmt = delete(Memory).where(Memory.tenant_id == tenant_id, Memory.user_id == user_id)
+        if memory_id is not None:
+            stmt = stmt.where(Memory.id == memory_id)
+        result = await self.session.execute(stmt)
+        return result.rowcount or 0
+
     async def delete_by_conversation(
         self,
         conversation_id: UUID,

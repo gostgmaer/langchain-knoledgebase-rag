@@ -38,7 +38,7 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
     PUBLIC_PATHS = ("/docs", "/redoc", "/openapi.json")
 
     @classmethod
-    def _is_public(cls, request: Request) -> bool:
+    def is_public(cls, request: Request) -> bool:
         path = request.url.path
         return (
             request.method == "OPTIONS"
@@ -69,17 +69,17 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
 
         required = settings.api.auth_required
 
-        if required and not access_token and not self._is_public(request):
+        if required and not access_token and not self.is_public(request):
             return self._deny(401, "Authentication required.")
 
         try:
             current_user = await auth_service.resolve(access_token, fail_open=not required)
         except httpx.HTTPError:
-            if not self._is_public(request):
+            if not self.is_public(request):
                 return self._deny(503, "Could not reach the IAM service.")
             current_user = None
         except NoTenantError:
-            if self._is_public(request):
+            if self.is_public(request):
                 return await call_next(request)
             return self._deny(
                 403,
@@ -87,14 +87,14 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
                 "Ask a workspace admin to invite you, then sign in again.",
             )
 
-        if required and access_token and current_user is None and not self._is_public(request):
+        if required and access_token and current_user is None and not self.is_public(request):
             return self._deny(401, "Invalid or expired access token.")
 
         if (
             current_user is not None
             and settings.api.require_verified_email
             and current_user.is_email_verified is False
-            and not self._is_public(request)
+            and not self.is_public(request)
         ):
             return self._deny(
                 403,

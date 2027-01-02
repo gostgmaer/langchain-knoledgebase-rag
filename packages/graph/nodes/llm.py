@@ -58,7 +58,9 @@ class LLMNode:
             conversation_id=state["conversation_id"],
             messages=prompt,
             tools=self._tools.list() if state.get("tools_enabled", True) else [],
-            llm_config=await self._resolve_llm_config(state.get("model_profile_id")),
+            llm_config=await self._model_profiles.resolve_for_agent(
+                state.get("model_profile_id"), state.get("sampling")
+            ),
         )
 
         if state.get("stream"):
@@ -73,14 +75,9 @@ class LLMNode:
 
         state["messages"].append(response.message)
         state["usage"] = response.usage or {}
+        state["answered_by"] = {"provider": response.provider, "model": response.model}
 
         return state
-
-    async def _resolve_llm_config(self, model_profile_id):
-        """Delegates to ModelProfileService (docs/BUGS.md item 69) — see its own docstring for
-        the resolution contract (None for anything not usable) and why this exists."""
-
-        return await self._model_profiles.resolve_llm_config(model_profile_id)
 
     async def _stream(self, request: LLMChatRequest, citations: list, retrieval_id=None):
         """
@@ -94,6 +91,7 @@ class LLMNode:
 
         writer = get_stream_writer()
         final = None
+        provider, model = self._chat.identify(request)
 
         async for chunk in self._chat.astream(request):
             writer({"type": "token", "content": normalize_message_content(chunk.content)})
@@ -111,6 +109,8 @@ class LLMNode:
                 "type": "metadata",
                 "response_metadata": getattr(final, "response_metadata", None) or {},
                 "additional_kwargs": getattr(final, "additional_kwargs", None) or {},
+                "provider": provider,
+                "model": model,
             }
         )
 
@@ -145,4 +145,6 @@ class LLMNode:
         return LLMChatResponse(
             message=final,
             usage=getattr(final, "usage_metadata", None) or {},
+            provider=provider,
+            model=model,
         )

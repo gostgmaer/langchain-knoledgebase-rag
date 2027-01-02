@@ -4,12 +4,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from packages.domain.enums.conversation_status import ConversationStatus
+from packages.domain.enums.message_role import MessageRole
 from packages.domain.models.conversation import Conversation
+from packages.domain.models.message import Message
 from packages.infrastructure.repositories.base import BaseRepository
 
 
@@ -40,6 +42,55 @@ class ConversationRepository(BaseRepository[Conversation]):
             .where(Conversation.id == conversation_id)
         )
         return await self.scalar(stmt)
+
+    async def list_by_user(
+        self,
+        tenant_id: UUID,
+        user_id: UUID,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[int, list[Row]]:
+        """
+        (total, rows) of one user's conversations that have at least one question in them, most recent
+        first. Each row: id, agent_id, title, first_question (its first 120 characters), updated_at.
+        """
+        first_question = (
+            select(func.left(Message.content, 120))
+            .where(Message.conversation_id == Conversation.id, Message.role == MessageRole.USER)
+            .order_by(Message.created_at)
+            .limit(1)
+            .correlate(Conversation)
+            .scalar_subquery()
+        )
+        asked = (
+            select(Message.id)
+            .where(Message.conversation_id == Conversation.id, Message.role == MessageRole.USER)
+            .exists()
+        )
+        mine = (
+            Conversation.tenant_id == tenant_id,
+            Conversation.user_id == user_id,
+            Conversation.is_deleted.is_(False),
+            asked,
+        )
+        updated_at = func.coalesce(Conversation.last_message_at, Conversation.started_at).label("updated_at")
+
+        total = await self.session.scalar(select(func.count()).select_from(Conversation).where(*mine))
+        rows = await self.session.execute(
+            select(
+                Conversation.id,
+                Conversation.agent_id,
+                Conversation.title,
+                first_question.label("first_question"),
+                updated_at,
+            )
+            .where(*mine)
+            .order_by(updated_at.desc(), Conversation.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        return int(total or 0), list(rows.all())
 
     async def list_active(
         self,

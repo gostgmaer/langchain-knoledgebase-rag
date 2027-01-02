@@ -1,19 +1,29 @@
-# chroma.py - Future
+# Optional backend: needs the `chroma` extra (`uv sync --extra chroma`).
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-import chromadb
-from chromadb.api.models.Collection import Collection
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.domain.models.document import Document
 from packages.domain.models.document_chunk import DocumentChunk
 from packages.domain.models.embedding import Embedding
 from packages.knowledge.vectorstores.base import BaseVectorStore
+from packages.knowledge.vectorstores.providers.pgvector import retrievable_document
 from packages.knowledge.vectorstores.schema import (
     SearchFilter,
     SearchOptions,
     SearchResult,
 )
+
+if TYPE_CHECKING:
+    import chromadb
+    from chromadb.api.models.Collection import Collection
+
+# Chroma cannot filter by who may read a document, so more is fetched until enough of it is allowed.
+_MAX_CANDIDATES = 5000
 
 
 class ChromaVectorStore(BaseVectorStore):
@@ -25,9 +35,11 @@ class ChromaVectorStore(BaseVectorStore):
         self,
         client: chromadb.ClientAPI,
         collection_name: str,
+        session: AsyncSession,
     ) -> None:
 
         self.client = client
+        self.session = session
 
         self.collection: Collection = (
             self.client.get_or_create_collection(
@@ -38,6 +50,18 @@ class ChromaVectorStore(BaseVectorStore):
             )
         )
 
+    async def _readable(self, metadatas: list, filters: SearchFilter) -> set[str]:
+        """Which of these chunks' documents the caller may see: the same rules as PostgresVectorStore."""
+        ids = {UUID(m["document_id"]) for m in metadatas if m and m.get("document_id")}
+        if not ids:
+            return set()
+        rows = await self.session.scalars(
+            select(Document.id).where(
+                Document.id.in_(ids), Document.tenant_id == filters.tenant_id, retrievable_document(filters)
+            )
+        )
+        return {str(document_id) for document_id in rows}
+
     async def similarity_search(
         self,
         query_embedding: list[float],
@@ -45,10 +69,6 @@ class ChromaVectorStore(BaseVectorStore):
         filters: SearchFilter,
         options: SearchOptions | None = None,
     ) -> list[SearchResult]:
-
-        # Chroma does not know a document's access level, so a website visitor gets nothing here.
-        if filters.public_only:
-            return []
 
         options = options or SearchOptions()
 
@@ -67,27 +87,37 @@ class ChromaVectorStore(BaseVectorStore):
 
         where = {"$and": conditions} if len(conditions) > 1 else conditions[0]
 
-        results = self.collection.query(
-            query_embeddings=[query_embedding],
-            n_results=options.limit,
-            where=where,
-            include=[
-                "metadatas",
-                "distances",
-                "documents",
-            ],
-        )
+        wanted = options.limit
+        while True:
+            results = self.collection.query(
+                query_embeddings=[query_embedding],
+                n_results=wanted,
+                where=where,
+                include=[
+                    "metadatas",
+                    "distances",
+                    "documents",
+                ],
+            )
+            metadatas = results.get("metadatas", [[]])[0]
+            readable = await self._readable(metadatas, filters)
+            allowed = sum(1 for m in metadatas if m and m.get("document_id") in readable)
+            if allowed >= options.limit or len(metadatas) < wanted or wanted >= _MAX_CANDIDATES:
+                break
+            wanted = min(wanted * 4, _MAX_CANDIDATES)
 
         search_results: list[SearchResult] = []
 
         ids = results.get("ids", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
         distances = results.get("distances", [[]])[0]
         contents = results.get("documents", [[]])[0]
 
         for index, chunk_id in enumerate(ids):
 
             metadata = metadatas[index] or {}
+
+            if metadata.get("document_id") not in readable:
+                continue
 
             distance = float(distances[index])
 
@@ -121,7 +151,7 @@ class ChromaVectorStore(BaseVectorStore):
                 )
             )
 
-        return search_results
+        return search_results[: options.limit]
 
     async def list_chunks(
         self,
@@ -129,9 +159,6 @@ class ChromaVectorStore(BaseVectorStore):
         filters: SearchFilter,
         limit: int = 500,
     ) -> list[SearchResult]:
-
-        if filters.public_only:
-            return []
 
         conditions: list[dict[str, object]] = [
             {"tenant_id": str(filters.tenant_id)},
@@ -150,7 +177,7 @@ class ChromaVectorStore(BaseVectorStore):
 
         results = self.collection.get(
             where=where,
-            limit=limit,
+            limit=_MAX_CANDIDATES,
             include=[
                 "metadatas",
                 "documents",
@@ -162,10 +189,13 @@ class ChromaVectorStore(BaseVectorStore):
         ids = results.get("ids", [])
         metadatas = results.get("metadatas", [])
         contents = results.get("documents", [])
+        readable = await self._readable(metadatas, filters)
 
         for index, chunk_id in enumerate(ids):
 
             metadata = metadatas[index] or {}
+            if metadata.get("document_id") not in readable:
+                continue
             content = contents[index] if index < len(contents) else ""
 
             chunk = DocumentChunk(
@@ -188,7 +218,7 @@ class ChromaVectorStore(BaseVectorStore):
                 )
             )
 
-        return search_results
+        return search_results[:limit]
 
     async def list_all_document_refs(
         self,

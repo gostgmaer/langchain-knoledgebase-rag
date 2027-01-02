@@ -327,6 +327,7 @@ class GraphContainer(containers.DeclarativeContainer):
         WriterNode,
         chat_service=services.chat,
         prompt_builder=prompt_builder,
+        model_profile_service=model_profile_cache,
     )
 
     # No longer wired into `nodes`/the compiled graph — it's constructed

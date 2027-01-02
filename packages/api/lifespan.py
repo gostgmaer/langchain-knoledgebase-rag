@@ -22,6 +22,7 @@ from packages.memory.manager import close_memory_lock_redis
 from packages.shared.logging import configure_logger, get_logger
 from packages.shared.tracing import configure_opentelemetry
 from packages.tools.builtin.weather import close_weather_client
+from packages.tools.headers import encrypt_stored_headers
 
 
 @asynccontextmanager
@@ -114,6 +115,12 @@ async def lifespan(app: FastAPI):
         logger.info("Platform settings seeded with built-in defaults.")
     except Exception as exc:
         logger.warning("Could not seed default platform settings: %s", exc)
+
+    try:
+        if encrypted := await encrypt_stored_headers(container.database.session_factory()):
+            logger.info("Encrypted the stored headers of custom tools", tools=encrypted)
+    except Exception as exc:
+        logger.warning("Could not encrypt the stored headers of custom tools: %s", exc)
 
     # Persistent (Postgres-backed) checkpointing — Session Management's
     # "Persistent Sessions" gap. Deliberately non-fatal: the in-memory

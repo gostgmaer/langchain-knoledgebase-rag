@@ -81,7 +81,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     # `None` matches any method. Document upload is POST-only (GET
     # /documents is a cheap list/read, not worth the tighter cap).
     EXPENSIVE_ROUTES: tuple[tuple[str | None, str], ...] = (
-        (None, "/chat"),
+        ("POST", "/chat"),
         (None, "/search"),
         ("POST", "/documents"),
     )

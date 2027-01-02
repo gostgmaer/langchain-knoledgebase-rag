@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ApiError } from "@/lib/api/client";
+import { conversations } from "@/lib/api/resources";
 import { useSession } from "@/lib/session";
 
 export interface ConversationHistoryEntry {
@@ -10,94 +13,72 @@ export interface ConversationHistoryEntry {
   updatedAt: string;
 }
 
-const MAX_ENTRIES = 30;
-
-// localStorage is an external store: subscribe to it instead of copying it into state
-// from an effect. The "storage" event covers other tabs; our own writes notify directly.
-const listeners = new Set<() => void>();
-
-function subscribe(callback: () => void) {
-  listeners.add(callback);
-  window.addEventListener("storage", callback);
-  return () => {
-    listeners.delete(callback);
-    window.removeEventListener("storage", callback);
-  };
-}
-
-function readRaw(key: string | null): string | null {
-  if (!key) return null;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, entries: ConversationHistoryEntry[]) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(entries));
-  } catch {
-    // Storage unavailable (private browsing, quota): history just won't persist.
-  }
-  listeners.forEach((notify) => notify());
-}
-
-function parse(raw: string | null): ConversationHistoryEntry[] {
-  if (!raw) return [];
-  try {
-    const value = JSON.parse(raw);
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
 /**
- * The backend has no "list my conversations" endpoint — every
- * conversation route is fetch-by-id only (see docs/BUILD_STATUS.md's
- * Session Management notes). This is a real, disclosed limitation,
- * not a frontend gap: without it, a customer would have no way to
- * ever resume a past chat, so this keeps a local index of
- * conversation ids this browser has actually started, per identity,
- * good enough to resume from the same device/browser.
+ * The caller's own chats, kept by the server so they are the same on every device. A chat that was just
+ * started is shown at once, before the server knows it.
  */
 export function useConversationHistory() {
   const { session } = useSession();
+  const queryClient = useQueryClient();
+  const tenantId = session?.tenantId;
+  const userId = session?.userId;
+  const queryKey = useMemo(() => ["conversations", tenantId, userId], [tenantId, userId]);
+  const [started, setStarted] = useState<ConversationHistoryEntry[]>([]);
 
-  const storageKey = session ? `rag-console-conversations-${session.tenantId}-${session.userId}` : null;
+  const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam }) => conversations.list({ tenantId: tenantId!, userId: userId! }, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.offset + last.limit < last.total ? last.offset + last.limit : undefined),
+    enabled: !!tenantId && !!userId,
+  });
 
-  const raw = useSyncExternalStore(
-    subscribe,
-    () => readRaw(storageKey),
-    () => null,
-  );
-  const entries = useMemo(() => parse(raw), [raw]);
+  // Earlier versions kept the list, with the first words of every chat, in this browser.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(`rag-console-conversations-${tenantId}-${userId}`);
+    } catch {
+      // Storage unavailable: nothing was kept there either.
+    }
+  }, [tenantId, userId]);
 
-  const touch = useCallback(
-    (id: string, preview: string) => {
-      if (!storageKey) return;
-      const current = parse(readRaw(storageKey));
-      const existing = current.find((e) => e.id === id);
-      const next = [
-        { id, preview: preview || existing?.preview || "New conversation", updatedAt: new Date().toISOString() },
-        ...current.filter((e) => e.id !== id),
-      ].slice(0, MAX_ENTRIES);
-      write(storageKey, next);
-    },
-    [storageKey],
-  );
+  const entries = useMemo(() => {
+    const seen = new Map<string, ConversationHistoryEntry>();
+    for (const page of data?.pages ?? []) {
+      for (const c of page.conversations) {
+        if (!seen.has(c.id)) seen.set(c.id, { id: c.id, preview: c.title, updatedAt: c.updated_at });
+      }
+    }
+    return [...started.filter((e) => !seen.has(e.id)), ...seen.values()];
+  }, [data, started]);
+
+  /** Shows a chat in the list while its message is being sent. */
+  const start = useCallback((id: string, preview: string) => {
+    setStarted((current) =>
+      current.some((e) => e.id === id) ? current : [{ id, preview, updatedAt: new Date().toISOString() }, ...current],
+    );
+  }, []);
+
+  /** Takes over the server's list, after a message was sent or refused. */
+  const refresh = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey });
+    setStarted([]);
+  }, [queryClient, queryKey]);
 
   const remove = useCallback(
-    (id: string) => {
-      if (!storageKey) return;
-      write(
-        storageKey,
-        parse(readRaw(storageKey)).filter((e) => e.id !== id),
-      );
+    async (id: string) => {
+      if (!tenantId || !userId) return;
+      try {
+        await conversations.remove({ tenantId, userId }, id);
+      } catch (err) {
+        // Already gone, for example deleted on another device.
+        if (!(err instanceof ApiError && err.status === 404)) throw err;
+      }
+      queryClient.removeQueries({ queryKey: ["conversation-messages", tenantId, id] });
+      await refresh();
     },
-    [storageKey],
+    [queryClient, refresh, tenantId, userId],
   );
 
-  return { entries, touch, remove };
+  return { entries, start, refresh, remove, hasMore: !!hasNextPage, loadingMore: isFetchingNextPage, loadMore: fetchNextPage };
 }

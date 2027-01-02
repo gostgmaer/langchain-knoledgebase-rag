@@ -19,12 +19,11 @@ from packages.knowledge.vectorstores.schema import (
 )
 
 
-def _retrievable_chunk(filters: SearchFilter):
+def retrievable_document(filters: SearchFilter):
     """
     Only chunks of a live, fully ingested document may be returned by retrieval: not a superseded
     version, not a document still processing or failed, not a deleted one - and only documents the
     caller may see (restricted ones need clearance) that match the requested metadata filters.
-    Applied inside the search query itself so excluded content never leaves the database.
     """
     conditions = [
         Document.is_current.is_(True),
@@ -62,7 +61,12 @@ def _retrievable_chunk(filters: SearchFilter):
     if filters.source_ids:
         conditions.append(Document.source_id.in_(filters.source_ids))
 
-    return Embedding.chunk.has(DocumentChunk.document.has(and_(*conditions)))
+    return and_(*conditions)
+
+
+def _retrievable_chunk(filters: SearchFilter):
+    """Part of the search query itself, so excluded content never leaves the database."""
+    return Embedding.chunk.has(DocumentChunk.document.has(retrievable_document(filters)))
 
 
 async def _scope_session_to_tenant(session: AsyncSession, tenant_id: UUID) -> None:

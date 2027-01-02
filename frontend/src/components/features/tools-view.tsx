@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Wrench } from "lucide-react";
+import { KeyRound, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -41,6 +41,107 @@ const BUILTIN_TOOLS = [
   { name: "lookup_iam_tenant", description: "Look up details about the current tenant/organization." },
 ];
 
+interface Header {
+  name: string;
+  value: string;
+}
+
+// What the API shows instead of a stored value. Sent back unchanged, it keeps that value.
+const MASK = "********";
+
+const toConfiguration = (headers: Header[]) =>
+  Object.fromEntries(headers.filter((h) => h.name.trim()).map((h) => [h.name.trim(), h.value]));
+
+const headersOf = (tool: ToolDefinition): Header[] =>
+  Object.keys((tool.configuration.headers as Record<string, string> | undefined) ?? {}).map((name) => ({
+    name,
+    value: MASK,
+  }));
+
+function HeaderFields({ headers, onChange }: { headers: Header[]; onChange: (headers: Header[]) => void }) {
+  const set = (index: number, change: Partial<Header>) =>
+    onChange(headers.map((h, i) => (i === index ? { ...h, ...change } : h)));
+
+  return (
+    <div className="grid gap-1.5">
+      <Label>Headers (optional, for example an API key)</Label>
+      <p className="text-xs text-neutral-500">Values are stored encrypted and never shown again.</p>
+      {headers.map((header, i) => (
+        <div key={i} className="flex gap-2">
+          <Input
+            value={header.name}
+            onChange={(e) => set(i, { name: e.target.value })}
+            placeholder="X-Api-Key"
+            aria-label={`Header ${i + 1} name`}
+          />
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={header.value}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => set(i, { value: e.target.value })}
+            placeholder="Value"
+            aria-label={`Header ${i + 1} value`}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Remove header ${i + 1}`}
+            onClick={() => onChange(headers.filter((_, other) => other !== i))}
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="w-fit"
+        onClick={() => onChange([...headers, { name: "", value: "" }])}
+      >
+        Add header
+      </Button>
+    </div>
+  );
+}
+
+function EditHeaders({ tool }: { tool: ToolDefinition }) {
+  const updateTool = useUpdateTool();
+  const [headers, setHeaders] = useState<Header[] | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await updateTool.mutateAsync({
+        id: tool.id,
+        body: { configuration: { ...tool.configuration, headers: toConfiguration(headers ?? []) } },
+      });
+      toast.success("Headers saved.");
+      setHeaders(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save the headers.");
+    }
+  }
+
+  return (
+    <>
+      <Button variant="ghost" size="icon" aria-label={`Headers of ${tool.name}`} onClick={() => setHeaders(headersOf(tool))}>
+        <KeyRound className="h-4 w-4" />
+      </Button>
+      <Dialog open={headers !== null} onClose={() => setHeaders(null)} title={`Headers of ${tool.name}`}>
+        <form onSubmit={save} className="grid gap-4">
+          <HeaderFields headers={headers ?? []} onChange={setHeaders} />
+          <Button type="submit" loading={updateTool.isPending}>
+            Save
+          </Button>
+        </form>
+      </Dialog>
+    </>
+  );
+}
+
 function ToolActions({ tool }: { tool: ToolDefinition }) {
   const updateTool = useUpdateTool();
   const deleteTool = useDeleteTool();
@@ -72,6 +173,7 @@ function ToolActions({ tool }: { tool: ToolDefinition }) {
         onCheckedChange={setActive}
         aria-label={`${tool.name} active`}
       />
+      {tool.category === "CUSTOM" && <EditHeaders tool={tool} />}
       <Button variant="ghost" size="icon" loading={deleteTool.isPending} onClick={remove} aria-label={`Delete ${tool.name}`}>
         <Trash2 className="h-4 w-4" />
       </Button>
@@ -89,6 +191,7 @@ export function ToolsView() {
   const [provider, setProvider] = useState("");
   const [url, setUrl] = useState("");
   const [method, setMethod] = useState<"POST" | "GET">("POST");
+  const [headers, setHeaders] = useState<Header[]>([]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -98,7 +201,7 @@ export function ToolsView() {
         description: description || null,
         category,
         provider,
-        configuration: category === "CUSTOM" && url ? { url, method } : undefined,
+        configuration: category === "CUSTOM" && url ? { url, method, headers: toConfiguration(headers) } : undefined,
       });
       toast.success(
         category === "CUSTOM"
@@ -110,6 +213,7 @@ export function ToolsView() {
       setDescription("");
       setProvider("");
       setUrl("");
+      setHeaders([]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not create tool definition.");
     }
@@ -260,6 +364,7 @@ export function ToolsView() {
                   <option value="GET">GET (query param: ?input=...)</option>
                 </Select>
               </div>
+              <HeaderFields headers={headers} onChange={setHeaders} />
             </>
           )}
           <Button type="submit" loading={createTool.isPending}>

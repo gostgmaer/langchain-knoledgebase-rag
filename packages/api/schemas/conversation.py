@@ -38,6 +38,24 @@ class ConversationResponseSchema(BaseModel):
     status: str
 
 
+class ConversationListItemSchema(BaseModel):
+    """One of the caller's own chats, for the history list."""
+
+    id: UUID
+    agent_id: UUID
+    title: str
+    updated_at: datetime
+
+
+class ConversationListResponseSchema(BaseModel):
+    """A page of the caller's chats, most recent first."""
+
+    total: int
+    limit: int
+    offset: int
+    conversations: list[ConversationListItemSchema]
+
+
 class MessageSourceSchema(BaseModel):
     """
     Customer-visible citation: which document (and where in it) backed an answer. Deliberately

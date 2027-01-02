@@ -31,11 +31,18 @@ const EMPTY_FORM = {
   name: "",
   description: "",
   system_prompt: "",
-  llm_provider: "google",
-  llm_model: "",
   model_profile_id: "",
+  // Empty = the model profile's value.
+  temperature: "",
+  top_p: "",
+  max_tokens: "",
   widget_enabled: false,
   widget_allowed_origins: [] as string[],
+};
+
+const sampling = (form: typeof EMPTY_FORM) => {
+  const value = (raw: string) => (raw.trim() === "" ? null : Number(raw));
+  return { temperature: value(form.temperature), top_p: value(form.top_p), max_tokens: value(form.max_tokens) };
 };
 
 export function AgentsView() {
@@ -57,9 +64,8 @@ export function AgentsView() {
         name: form.name,
         description: form.description || null,
         system_prompt: form.system_prompt,
-        llm_provider: form.llm_provider,
-        llm_model: form.llm_model,
         model_profile_id: form.model_profile_id,
+        ...sampling(form),
       });
       toast.success("Agent created.");
       setOpen(false);
@@ -72,14 +78,17 @@ export function AgentsView() {
   const updateAgent = useUpdateAgent();
 
   function startEdit(agent: Agent) {
+    const own = (field: "temperature" | "top_p" | "max_tokens") =>
+      agent.sampling_overrides.includes(field) ? String(agent[field]) : "";
     setEditing(agent);
     setForm({
       name: agent.name,
       description: agent.description ?? "",
       system_prompt: agent.system_prompt,
-      llm_provider: agent.llm_provider,
-      llm_model: agent.llm_model,
       model_profile_id: agent.model_profile_id,
+      temperature: own("temperature"),
+      top_p: own("top_p"),
+      max_tokens: own("max_tokens"),
       widget_enabled: agent.widget_enabled,
       widget_allowed_origins: agent.widget_allowed_origins,
     });
@@ -95,9 +104,8 @@ export function AgentsView() {
           name: form.name,
           description: form.description || null,
           system_prompt: form.system_prompt,
-          llm_provider: form.llm_provider,
-          llm_model: form.llm_model,
           model_profile_id: form.model_profile_id,
+          ...sampling(form),
           widget_enabled: form.widget_enabled,
           widget_allowed_origins: form.widget_allowed_origins,
         },
@@ -160,9 +168,12 @@ export function AgentsView() {
                   <Button size="sm" variant="outline" onClick={() => startEdit(agent)}>
                     Edit
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => toggleActive(agent)}>
-                    {agent.is_active ? "Deactivate" : "Activate"}
-                  </Button>
+                  {/* The default agent answers every chat that did not pick another one. */}
+                  {!(agent.is_default && agent.is_active) && (
+                    <Button size="sm" variant="outline" onClick={() => toggleActive(agent)}>
+                      {agent.is_active ? "Deactivate" : "Activate"}
+                    </Button>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -376,20 +387,6 @@ function AgentFormFields({
           className="min-h-24"
         />
       </div>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="grid gap-1.5">
-          <Label>LLM provider</Label>
-          <Input
-            value={form.llm_provider}
-            onChange={(e) => setForm({ ...form, llm_provider: e.target.value })}
-            required
-          />
-        </div>
-        <div className="grid gap-1.5">
-          <Label>LLM model</Label>
-          <Input value={form.llm_model} onChange={(e) => setForm({ ...form, llm_model: e.target.value })} required />
-        </div>
-      </div>
       <div className="grid gap-1.5">
         <Label>Model profile</Label>
         <Select
@@ -404,7 +401,44 @@ function AgentFormFields({
             </option>
           ))}
         </Select>
+        <p className="text-xs text-neutral-500">Decides the provider and model that answer.</p>
+      </div>
+      <div className="grid grid-cols-3 gap-4">
+        <SamplingInput label="Temperature" field="temperature" max={2} step="any" form={form} setForm={setForm} />
+        <SamplingInput label="Top P" field="top_p" max={1} step="any" form={form} setForm={setForm} />
+        <SamplingInput label="Max tokens" field="max_tokens" min={1} step={1} form={form} setForm={setForm} />
       </div>
     </>
+  );
+}
+
+function SamplingInput({
+  label,
+  field,
+  form,
+  setForm,
+  ...limits
+}: {
+  label: string;
+  field: "temperature" | "top_p" | "max_tokens";
+  form: typeof EMPTY_FORM;
+  setForm: (form: typeof EMPTY_FORM) => void;
+  min?: number;
+  max?: number;
+  step: number | "any";
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={`agent-${field}`}>{label}</Label>
+      <Input
+        id={`agent-${field}`}
+        type="number"
+        min={0}
+        {...limits}
+        placeholder="Profile default"
+        value={form[field]}
+        onChange={(e) => setForm({ ...form, [field]: e.target.value })}
+      />
+    </div>
   );
 }

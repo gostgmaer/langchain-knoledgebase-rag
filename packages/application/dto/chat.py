@@ -59,6 +59,9 @@ class ChatResponse(BaseModel):
 
     response: str = ""
 
+    model: str | None = None
+    """The model that wrote the answer."""
+
     citations: list[CitationDTO] = Field(default_factory=list)
 
     pending_approval: PendingApprovalDTO | None = None

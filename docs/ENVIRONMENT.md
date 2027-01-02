@@ -129,7 +129,7 @@ The API verifies each request by sending the caller's bearer token to IAM (`GET 
 
 | Variable | Default | Description |
 |---|---|---|
-| `VECTOR_STORE_BACKEND` | `chroma` in code, **`pgvector` in `.env.example` and local** | Where embeddings live. Use `pgvector` (same Postgres, no extra service). `chroma` still works but needs a Chroma directory or server. |
+| `VECTOR_STORE_BACKEND` | `pgvector` | Where embeddings live. Use `pgvector` (same Postgres, no extra service). `chroma` still works but needs the optional package (`uv sync --extra chroma`) and a Chroma directory or server. |
 | `VECTOR_COLLECTION_NAME` | `langchain` | Collection / namespace name. |
 | `CHROMA_DIRECTORY` | `./storage/chroma` | Only for `chroma`: on-disk embedded store path. |
 | `CHROMA_SERVER_HOST`, `CHROMA_SERVER_PORT` | unset | Only for `chroma`: use a real `chroma run` server instead of the embedded client (needed when API and worker both use Chroma). |
@@ -484,3 +484,12 @@ After changing any `.env`, recreate containers (`docker compose up -d`) - a plai
 | Chat returns 500 `An unexpected internal server error` and logs show `503 UNAVAILABLE ... high demand` | The Gemini API is overloaded; the client retries with backoff and then gives up | Retry later, or switch `LLM_PROVIDER` / `LLM_MODEL` |
 | Social login: `Untrusted base URL override` | Gateway origin missing from IAM `CORS_ORIGINS` | Add it (section 5.1) |
 | IAM container exits at start | A variable in the "IAM refuses to start" list is missing or too short | Read `docker logs auth-service` for the Joi message |
+
+## Health alerts and off-site backups
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ALERT_WEBHOOK_URL` | unset (alerts off) | Where the worker reports problems, as `{"text": "..."}`. A secret: put it in `secrets/app.env`. |
+| `ALERT_API_HEALTH_URL` | unset; set by `docker-compose.prod.yml` | The health address the worker checks. |
+| `ALERT_BACKUP_DIR`, `ALERT_BACKUP_MAX_AGE_HOURS` | unset (set in production), `36` | Where backups are, and how old the newest may be. |
+| `OFFSITE_TARGET`, `OFFSITE_INTERVAL_SECONDS` | unset, `3600` | Destination and interval of the `backup_offsite` service (docs/DEPLOYMENT.md §5). |

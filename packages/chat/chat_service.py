@@ -45,6 +45,11 @@ class LLMChatService:
             return LLMManager(request.llm_config)
         return self._llm
 
+    def identify(self, request: LLMChatRequest) -> tuple[str, str]:
+        """The (provider, model) that answers this request."""
+        config = request.llm_config or self._llm.config
+        return str(config.provider), config.model
+
     def _model(self, request: LLMChatRequest, llm: LLMManager):
         if request.tools:
             return llm.bind_tools(request.tools)

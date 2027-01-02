@@ -14,6 +14,7 @@ from dependency_injector import providers
 from packages.api.dependencies import request_scoped_session
 from packages.application.services.ingestion_audit import audit_ingestion
 from packages.application.services.reindex import run_reindex
+from packages.application.services.stored_files import delete_stored_file
 from packages.config.loader import settings
 from packages.domain.enums.conversation_status import ConversationStatus
 from packages.infrastructure.container import ApplicationContainer
@@ -217,6 +218,28 @@ async def reindex_document_job(ctx: dict[str, Any], document_id: str, actor_id: 
     """Re-embeds one document on request (see POST /documents/{id}/reindex)."""
     container: ApplicationContainer = ctx["container"]
     return await run_reindex(container, UUID(document_id), UUID(actor_id) if actor_id else None)
+
+
+async def delete_stored_file_job(ctx: dict[str, Any], file_id: str, tenant_id: str, user_id: str | None) -> bool:
+    """Removes a deleted document's original file, trying again while the Upload Service is unavailable."""
+    container: ApplicationContainer = ctx["container"]
+    try:
+        return await delete_stored_file(container, file_id, UUID(tenant_id), UUID(user_id) if user_id else None)
+    except Exception as exc:
+        attempt = ctx.get("job_try", 1)
+        if attempt < settings.queue.max_retries:
+            logger.warning("Could not delete a stored file, will retry", file_id=file_id, attempt=attempt, error=str(exc))
+            raise Retry(defer=settings.queue.retry_delay * attempt) from exc
+        logger.exception("Could not delete a stored file", file_id=file_id)
+        raise
+
+
+async def health_alerts_job(ctx: dict[str, Any]) -> list[str]:
+    """Reports problems to ALERT_WEBHOOK_URL; does nothing without it."""
+    from packages.application.services.health_alerts import send_health_alerts
+
+    container: ApplicationContainer = ctx["container"]
+    return await send_health_alerts(container.database.session_factory(), ctx["redis"])
 
 
 async def source_sync_job(ctx: dict[str, Any], source_id: str, run_id: str) -> str:

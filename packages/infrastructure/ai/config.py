@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from packages.config.loader import settings
@@ -46,6 +46,16 @@ def get_default_llm_config() -> LLMConfig:
         top_k=settings.ai.top_k,
         streaming=True,
     )
+
+
+# What one agent may set for itself. Everything else about the model comes from its model profile.
+SAMPLING_FIELDS = ("temperature", "top_p", "max_tokens")
+
+
+def with_sampling(config: LLMConfig, sampling: dict[str, float | int] | None) -> LLMConfig:
+    """`config` with an agent's own temperature/top_p/max_tokens in place of the profile's."""
+    chosen = {k: v for k, v in (sampling or {}).items() if k in SAMPLING_FIELDS and v is not None}
+    return replace(config, **chosen) if chosen else config
 
 
 def build_llm_config_from_profile(profile: ModelProfile) -> LLMConfig | None:

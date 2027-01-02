@@ -81,5 +81,9 @@ fi
 # run the same version as the API; the other two are left alone if they are already up to date.
 echo "Updating worker, traefik and backup..."
 VERSION="$VERSION" docker compose -f "$COMPOSE_FILE" up -d worker traefik backup
+# Only when it was set up (docs/DEPLOYMENT.md §5).
+if grep -Eq '^COMPOSE_PROFILES=.*offsite' .env 2>/dev/null; then
+  VERSION="$VERSION" docker compose -f "$COMPOSE_FILE" up -d backup_offsite
+fi
 
 echo "Deploy complete. $TARGET ($VERSION) is now the only running api replica."

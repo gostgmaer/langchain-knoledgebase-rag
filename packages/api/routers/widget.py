@@ -34,6 +34,7 @@ from packages.application.dto.chat import ChatRequest
 from packages.conversation.bootstrap import ensure_default_conversation
 from packages.domain.models.agent import Agent
 from packages.infrastructure.container import ApplicationContainer
+from packages.infrastructure.database.session import scope_to_tenant
 from packages.shared.access import (
     set_can_read_restricted,
     set_public_only,
@@ -59,8 +60,9 @@ def _visitor_user_id(agent_id: UUID, visitor_id: UUID) -> UUID:
 
 async def _agent_for(public_id: str, container: ApplicationContainer) -> Agent:
     agent = await container.repositories.agent().get_by_widget_public_id(public_id)
-    if agent is None or not agent.widget_enabled:
+    if agent is None or not agent.widget_enabled or not agent.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Widget not found.")
+    await scope_to_tenant(container.database.session(), agent.tenant_id)
     return agent
 
 
@@ -95,7 +97,7 @@ async def preflight(
     # an OPTIONS response body is never visible to page JS anyway, so there is nothing to leak.
     agent = await container.repositories.agent().get_by_widget_public_id(public_id)
     out = Response(status_code=status.HTTP_204_NO_CONTENT)
-    origin = _allowed_origin(agent, request) if agent is not None and agent.widget_enabled else None
+    origin = _allowed_origin(agent, request) if agent is not None and agent.widget_enabled and agent.is_active else None
     if origin:
         out.headers["Access-Control-Allow-Origin"] = origin
         out.headers["Vary"] = "Origin"

@@ -10,6 +10,10 @@ knowledge, so answers stay grounded in your own content.
 - **Feedback.** Use the thumbs up / thumbs down under an assistant's reply to rate it. This feeds
   [Analytics](/docs/analytics) and the [Feedback](/docs/feedback) list, so a Tenant Admin can see
   which answers are landing and which aren't.
+- **Your chats** are listed on the left, on every device you sign in from. The bin icon deletes a
+  chat for good, including what the assistant learned from it.
+- **Choosing an agent.** When your workspace has more than one active [agent](/docs/agents), pick
+  one above a new chat. A chat keeps the agent it started with.
 - **Formatting.** Assistant answers render Markdown — headings, lists, tables, code blocks, bold
   and italic text all show up formatted, not as raw symbols.
 

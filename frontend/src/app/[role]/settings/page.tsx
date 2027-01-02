@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
+import { MemoriesCard } from "@/components/features/memories-card";
 import { PageHeader } from "@/components/shared/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -137,7 +138,7 @@ function SettingsContent() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Settings" description="Manage how you sign in." />
+      <PageHeader title="Settings" description="Your profile, how you sign in, and what the assistant remembers." />
 
       {linked && (
         <p className="rounded-md border border-green-500/40 bg-green-500/10 px-3 py-2 text-sm">
@@ -303,6 +304,8 @@ function SettingsContent() {
           })}
         </CardContent>
       </Card>
+
+      <MemoriesCard />
     </div>
   );
 }

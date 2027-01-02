@@ -77,3 +77,17 @@ async def test_another_tenants_tool_cannot_be_changed_or_deleted(client):
     assert (await client.patch(url, json={"is_active": False}, headers=other)).status_code == 404
     assert (await client.delete(url, headers=other)).status_code == 404
     assert (await client.get(url)).json()["data"]["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_header_values_are_never_returned(client):
+    configuration = {"url": "https://example.com/hook", "headers": {"X-Api-Key": "s3cret"}}
+    response = await client.post("/api/v1/tool-definitions", json=_payload(category="CUSTOM", configuration=configuration))
+    assert response.status_code == 201, response.text
+    url = f"/api/v1/tool-definitions/{response.json()['data']['id']}"
+    fetched = await client.get(url)
+    assert fetched.json()["data"]["configuration"]["headers"] == {"X-Api-Key": "********"}
+    assert "s3cret" not in response.text + fetched.text
+
+    unknown = {**configuration, "headers": {"Other": "********"}}
+    assert (await client.patch(url, json={"configuration": unknown})).status_code == 400

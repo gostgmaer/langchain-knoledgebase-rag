@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.routing import APIRoute
 
 from packages.api.app import app
@@ -62,10 +62,16 @@ async def test_a_failing_route_rolls_back_and_closes_its_session_at_once():
         async def close(self):
             events.append("close")
 
+        info: dict = {}
+
+        def in_transaction(self):
+            return False
+
     container = SimpleNamespace(database=SimpleNamespace(session=_Session))
+    request = Request({"type": "http", "method": "GET", "path": "/api/v1/agents", "headers": []})
 
     with pytest.raises(ValueError):
-        async with asynccontextmanager(get_scoped_container)(container):
+        async with asynccontextmanager(get_scoped_container)(request, container):
             raise ValueError("route failed")
 
     assert events == ["rollback", "close"]
